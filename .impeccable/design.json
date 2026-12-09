@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "name": "UR Tools",
+  "mode": "operate",
+  "defaultTheme": "dark",
+  "fonts": {
+    "sans": "Be Vietnam Pro",
+    "mono": "JetBrains Mono"
+  },
+  "tokens": {
+    "dark": {
+      "bgGround": "#000000",
+      "bgShell": "#000000",
+      "bgPanel": "#050608",
+      "bgRaised": "#0c0e13",
+      "bgConsole": "#000000",
+      "border": "#1a1e26",
+      "borderStrong": "#2a3140",
+      "textPrimary": "#f5f7fa",
+      "textSecondary": "#9ca6b8",
+      "textMuted": "#6d778a",
+      "accent": "#2f81f7",
+      "success": "#22c57b",
+      "info": "#38bdf8",
+      "warning": "#f59e0b",
+      "danger": "#f05252"
+    },
+    "light": {
+      "bgGround": "#f3f5f8",
+      "bgShell": "#eaeef4",
+      "bgPanel": "#ffffff",
+      "bgRaised": "#f7f9fc",
+      "bgConsole": "#0d1117",
+      "border": "#d8dee8",
+      "borderStrong": "#bac5d6",
+      "textPrimary": "#111622",
+      "textSecondary": "#495367",
+      "textMuted": "#687387",
+      "accent": "#1a6ce8",
+      "success": "#15804d",
+      "info": "#0369a1",
+      "warning": "#b45309",
+      "danger": "#c81e1e"
+    }
+  }
+}

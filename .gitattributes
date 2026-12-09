@@ -1,0 +1,7 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# Token Google Drive là dữ liệu nhị phân (Fernet) — git không được đổi CRLF/LF,
+# nếu không file sẽ hỏng và app không giải mã được.
+token.enc binary
+token.pickle binary

@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+
+# Môi trường ảo Python
+.venv/
+venv/
+
+# Thiết lập người dùng, sinh ra lúc chạy
+config.json
+
+# Đăng nhập Google Drive: token.pickle (plaintext) chứa refresh token thô nên
+# KHÔNG commit. token.enc là bản Fernet đã mã hoá, repo private nên commit được —
+# build.py lấy file này nhúng thẳng vào app.
+token.pickle
+
+# Frontend dependencies (web/dist được build khi đóng gói)
+web/node_modules/
+
+# Impeccable runtime artifacts
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/config.local.json
+
+# Output của PyInstaller
+build/
+dist/
+*.spec

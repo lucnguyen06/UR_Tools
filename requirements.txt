@@ -1,0 +1,8 @@
+pywebview>=6.0.0
+pyinstaller>=6.0.0
+requests>=2.31.0
+cryptography>=41.0.0
+google-api-python-client>=2.0.0
+google-auth>=2.0.0
+google-auth-httplib2>=0.1.0
+py7zr>=0.20.0
