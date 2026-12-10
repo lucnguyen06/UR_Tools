@@ -332,8 +332,14 @@ class _BlockingWorker(WorkerThread):
 
 
 class _DummyManager:
+    def detect_paths(self) -> None:
+        pass
+
     def is_available(self) -> bool:
         return False
+
+    def get_version(self) -> tuple[str, str]:
+        return ("N/A", "N/A")
 
     def get_devices(self) -> list[dict[str, str]]:
         return []
@@ -343,6 +349,9 @@ class BridgeSmokeTests(unittest.TestCase):
     def test_bridge_state_and_language_sync(self) -> None:
         prev_lang = get_language()
         api = AppApi()
+        dummy_mgr = _DummyManager()
+        api.manager = dummy_mgr  # type: ignore[assignment]
+        api.monitor.manager = dummy_mgr  # type: ignore[assignment]
         try:
             state = api.get_initial_state()
             self.assertIn("translations", state)
