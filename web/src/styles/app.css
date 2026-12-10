@@ -288,11 +288,13 @@ textarea {
 }
 
 .sidebar-logo-tile {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: linear-gradient(145deg, #101827 0%, #070a11 100%);
-  border: 1px solid #232b3a;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  padding: 0;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -300,14 +302,16 @@ textarea {
 }
 
 [data-theme="light"] .sidebar-logo-tile {
-  background: linear-gradient(145deg, #f1f5f9 0%, #e2e8f0 100%);
-  border-color: #cbd5e1;
+  background: transparent;
+  border-color: rgba(15, 32, 101, 0.22);
 }
 
 .sidebar-logo-img {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
 }
 
 .sidebar-brand-text {
@@ -1496,6 +1500,10 @@ textarea {
   .sidebar-brand {
     justify-content: center;
     padding: 0;
+  }
+  .sidebar-logo-tile {
+    width: 40px;
+    height: 40px;
   }
   .sidebar-brand-text,
   .nav-item-label,

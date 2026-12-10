@@ -70,14 +70,22 @@ def _pick_free_port() -> int | None:
         return None
 
 
+def _resolve_window_icon(base: str, platform: str | None = None) -> str | None:
+    plat = sys.platform if platform is None else platform
+    candidates = ("logo.ico", "logo.png") if plat == "win32" else ("logo.png", "logo.ico")
+    for name in candidates:
+        path = os.path.join(base, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def main() -> None:
     init_translator()
     base = _base_dir()
     entry_url = _resolve_web_entry(base)
 
-    icon_path = os.path.join(base, "logo.ico")
-    if not os.path.isfile(icon_path):
-        icon_path = None
+    icon_path = _resolve_window_icon(base)
 
     api = AppApi()
     window = webview.create_window(

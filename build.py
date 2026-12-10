@@ -28,7 +28,7 @@ import sys
 APP_NAME = "URTools"
 ENTRY = "app.py"
 ICON_WIN = "logo.ico"
-ICON_MAC = None
+ICON_MAC = "logo.icns"
 VERSION = "2.0.0"
 
 ROOT = os.path.dirname(os.path.abspath(__file__))

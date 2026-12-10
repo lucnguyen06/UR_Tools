@@ -74,7 +74,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="sidebar-top">
         <div className="sidebar-brand">
           <div className="sidebar-logo-tile">
-            <img src="./logo.svg" alt="UR Tools" className="sidebar-logo-img" />
+            <img src="./logo.png" alt="UR Tools" className="sidebar-logo-img" />
           </div>
           <div className="sidebar-brand-text">
             <span className="sidebar-brand-name">UR Tools</span>

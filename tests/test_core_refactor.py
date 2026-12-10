@@ -1060,6 +1060,8 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertNotIn("gi", win_cmd)
                 self.assertNotIn("objc", win_cmd)
                 self.assertNotIn("--strip", win_cmd)
+                self.assertIn("--icon", win_cmd)
+                self.assertIn(os.path.join(build.ROOT, "logo.ico"), win_cmd)
 
                 with patch.object(build, "get_os", return_value="linux"):
                     lin_cmd = build.build_command()
@@ -1074,6 +1076,26 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertIn("WebKit", mac_cmd)
                 self.assertIn("--osx-bundle-identifier", mac_cmd)
                 self.assertNotIn("--strip", mac_cmd)
+                self.assertIn("--icon", mac_cmd)
+                self.assertIn(os.path.join(build.ROOT, "logo.icns"), mac_cmd)
+
+    def test_resolve_window_icon_platform_preference(self) -> None:
+        if sys.platform == "win32":
+            with patch("ctypes.windll.user32.ShowWindow"):
+                import app as app_entry
+        else:
+            import app as app_entry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ico_path = os.path.join(tmp, "logo.ico")
+            png_path = os.path.join(tmp, "logo.png")
+            for p in (ico_path, png_path):
+                with open(p, "wb") as fh:
+                    fh.write(b"icon")
+
+            self.assertEqual(app_entry._resolve_window_icon(tmp, platform="win32"), ico_path)
+            self.assertEqual(app_entry._resolve_window_icon(tmp, platform="linux"), png_path)
+            self.assertEqual(app_entry._resolve_window_icon(tmp, platform="darwin"), png_path)
 
     def test_build_command_excludes_allow_runtime_imports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
