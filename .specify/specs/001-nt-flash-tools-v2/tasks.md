@@ -27,3 +27,16 @@
 - [x] Run Impeccable mechanical detector and resolve findings
 - [x] Write `DESIGN.md` and `.impeccable/design.json`
 - [x] Launch `app.py` via `.venv\Scripts\python.exe` and verify clean startup
+
+## Phase 5: Shutdown Responsiveness & Lifecycle Fix
+- [x] Fix `DeviceMonitor` `_running` attribute collision and interruptible wait in `core/device_monitor.py`
+- [x] Make close handling non-blocking, async-emit `app:confirm_close`, make `RebootWaiter` interruptible, and make `cleanup()` idempotent in `bridge/api.py`
+- [x] Use `private_mode=False`, dedicated `storage_path`, dynamic `http_port`, and `finally: api.cleanup()` in `app.py`
+- [x] Add regression tests for `DeviceMonitor`, `RebootWaiter`, and `AppApi` shutdown lifecycle in `tests/test_core_refactor.py`
+- [x] Verify unit tests, real PyWebView `WM_CLOSE` timing, and frontend build pass
+- [x] Fix startup device telemetry race (`sync_ui_ready`, early event replay in `client.ts`, `TopHardwareBar` offline guard)
+- [x] Move sidebar `Terminal` entry to footer `CMD` button opening native CMD in `platform-tools` (`open_cmd`)
+- [x] Persist per-run flash logs to `<app_dir>/logs/` (`core/log_store.py`) and upgrade sidebar `Logs` modal into a Run History Log Viewer
+- [x] Separate `client_secret.json` from `config.json`, protect secret JSONs in `.gitignore`, add OAuth 2.0 PKCE loopback `core.tokenstore login` flow + unit tests, and run interactive browser sign-in to update `token.enc`
+- [x] Update ROM_FOLDER_ID in bridge/api.py to 1hxTHOs5ua7Q5uWs236hGW_6X7jxaifKq and verify Drive access with new token.enc
+- [x] Upgrade recursive OS-subfolder Drive search, OS version extraction & sorting (`core/gdrive.py`), query OS filters (`bridge/api.py`), and `OS` column + quick filter pills in `RomLibraryPage.tsx` with tests in `tests/test_core_refactor.py`

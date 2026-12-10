@@ -64,17 +64,43 @@ export const RomLibraryPage: React.FC<RomLibraryPageProps> = ({
 }) => {
   const { tr } = useI18n();
   const [filterText, setFilterText] = useState("");
+  const [selectedOs, setSelectedOs] = useState<string>("ALL");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const availableOsVersions = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const e of entries) {
+      const os = (e.os_version || "").trim();
+      if (os && !seen.has(os)) {
+        seen.add(os);
+        out.push(os);
+      }
+    }
+    return out;
+  }, [entries]);
+
+  const effectiveOs = useMemo(() => {
+    if (selectedOs !== "ALL" && availableOsVersions.includes(selectedOs)) {
+      return selectedOs;
+    }
+    return "ALL";
+  }, [availableOsVersions, selectedOs]);
 
   const filteredEntries = useMemo(() => {
     const kw = filterText.trim().toLowerCase();
-    if (!kw) return entries;
-    return entries.filter(
-      (e) =>
+    return entries.filter((e) => {
+      if (effectiveOs !== "ALL" && (e.os_version || "").trim() !== effectiveOs) {
+        return false;
+      }
+      if (!kw) return true;
+      return (
         e.name.toLowerCase().includes(kw) ||
-        e.path.toLowerCase().includes(kw)
-    );
-  }, [entries, filterText]);
+        e.path.toLowerCase().includes(kw) ||
+        (e.os_version || "").toLowerCase().includes(kw)
+      );
+    });
+  }, [entries, effectiveOs, filterText]);
 
   const effectiveSelectedId = useMemo(() => {
     if (selectedId && filteredEntries.some((e) => e.id === selectedId)) {
@@ -114,7 +140,7 @@ export const RomLibraryPage: React.FC<RomLibraryPageProps> = ({
             </div>
             {entries.length > 0 && (
               <span className="badge badge-neutral tabular">
-                {filterText.trim()
+                {effectiveOs !== "ALL" || filterText.trim()
                   ? tr("{0}/{1} ROM(s) match.", filteredEntries.length, entries.length)
                   : tr("Found {0} ROM(s).", entries.length)}
               </span>
@@ -153,13 +179,37 @@ export const RomLibraryPage: React.FC<RomLibraryPageProps> = ({
             </div>
 
             {entries.length > 0 && (
-              <input
-                type="text"
-                className="input"
-                placeholder={tr("Filter ROMs...")}
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-              />
+              <div className="row-gap" style={{ flexWrap: "wrap" }}>
+                {availableOsVersions.length > 1 && (
+                  <div className="row-gap" style={{ flexWrap: "wrap", gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${effectiveOs === "ALL" ? "btn-primary" : ""}`}
+                      onClick={() => setSelectedOs("ALL")}
+                    >
+                      {tr("All")}
+                    </button>
+                    {availableOsVersions.map((osVer) => (
+                      <button
+                        key={osVer}
+                        type="button"
+                        className={`btn btn-sm ${effectiveOs === osVer ? "btn-primary" : ""}`}
+                        onClick={() => setSelectedOs(osVer)}
+                      >
+                        {osVer}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <input
+                  type="text"
+                  className="input flex-1"
+                  style={{ minWidth: 180 }}
+                  placeholder={tr("Filter ROMs...")}
+                  value={filterText}
+                  onChange={(e) => setFilterText(e.target.value)}
+                />
+              </div>
             )}
 
             <div className="partition-table-wrap" style={{ maxHeight: 260, marginTop: 0 }}>
@@ -179,6 +229,7 @@ export const RomLibraryPage: React.FC<RomLibraryPageProps> = ({
                   <thead>
                     <tr>
                       <th>ROM</th>
+                      <th>{tr("OS")}</th>
                       <th>{tr("Folder")}</th>
                       <th style={{ textAlign: "right" }}>{tr("Size")}</th>
                     </tr>
@@ -195,6 +246,13 @@ export const RomLibraryPage: React.FC<RomLibraryPageProps> = ({
                         >
                           <td className="mono" style={{ fontWeight: active ? 600 : 400 }}>
                             {entry.name}
+                          </td>
+                          <td>
+                            {entry.os_version ? (
+                              <span className="badge badge-info mono">{entry.os_version}</span>
+                            ) : (
+                              <span style={{ color: "var(--text-muted)" }}>—</span>
+                            )}
                           </td>
                           <td className="mono" style={{ color: "var(--text-secondary)", fontSize: 11.5 }}>
                             {entry.path || "—"}

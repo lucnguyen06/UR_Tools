@@ -90,6 +90,7 @@ export interface RomLibEntry {
   id: string;
   name: string;
   path: string;
+  os_version?: string;
   size?: number | string | null;
   size_text: string;
 }
@@ -115,6 +116,17 @@ export interface ToastItem {
   kind: "success" | "error" | "warning" | "info";
   title: string;
   message?: string;
+}
+
+export interface RunLogEntry {
+  filename: string;
+  path: string;
+  size_bytes: number;
+  size_text: string;
+  modified_ts: number;
+  modified_text: string;
+  status: "ok" | "fail" | "aborted" | "running" | "info";
+  codename: string;
 }
 
 export interface InitialState {

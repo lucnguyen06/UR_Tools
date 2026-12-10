@@ -1,4 +1,4 @@
-import type { FlashOptions, InitialState } from "../types";
+import type { FlashOptions, InitialState, RunLogEntry } from "../types";
 
 type EventListener = (payload: any) => void;
 
@@ -12,10 +12,25 @@ declare global {
 }
 
 const listeners = new Map<string, Set<EventListener>>();
+const REPLAY_STATE_EVENTS = new Set([
+  "devices:updated",
+  "device:info",
+  "tools:updated",
+  "rom:loaded",
+  "app:language",
+  "scrcpy:state",
+]);
+const pendingStateEvents = new Map<string, any>();
 
 window.__ntflash_emit = (event: string, payload: any) => {
   const subs = listeners.get(event);
-  if (!subs) return;
+  if (!subs || subs.size === 0) {
+    if (REPLAY_STATE_EVENTS.has(event)) {
+      pendingStateEvents.set(event, payload);
+    }
+    return;
+  }
+  pendingStateEvents.delete(event);
   for (const fn of subs) {
     try {
       fn(payload);
@@ -32,6 +47,15 @@ export function onBridgeEvent(event: string, handler: EventListener): () => void
     listeners.set(event, set);
   }
   set.add(handler);
+  if (pendingStateEvents.has(event)) {
+    const queued = pendingStateEvents.get(event);
+    pendingStateEvents.delete(event);
+    try {
+      handler(queued);
+    } catch (err) {
+      console.error("Bridge listener replay error:", event, err);
+    }
+  }
   return () => {
     set?.delete(handler);
   };
@@ -110,6 +134,12 @@ async function call<T = any>(method: string, ...args: any[]): Promise<T> {
     if (method === "get_initial_state") {
       return MOCK_INITIAL_STATE as unknown as T;
     }
+    if (method === "sync_ui_ready") {
+      return { devices: [], active_serial: null, device_info: null } as unknown as T;
+    }
+    if (method === "logs_list") {
+      return { ok: true, dir: "", active: "", files: [] } as unknown as T;
+    }
     return { ok: false, error: "PyWebView backend unavailable in browser preview." } as unknown as T;
   }
   return py[method](...args);
@@ -117,12 +147,31 @@ async function call<T = any>(method: string, ...args: any[]): Promise<T> {
 
 export const bridge = {
   getInitialState: () => call<InitialState>("get_initial_state"),
+  syncUiReady: () =>
+    call<{ devices: any[]; active_serial: string | null; device_info: any }>("sync_ui_ready"),
   setTheme: (theme: string) => call("set_theme", theme),
   syncResolvedTheme: (isDark: boolean) => call("sync_resolved_theme", isDark),
   setLanguage: (lang: string) => call("set_language", lang),
   openExternalUrl: (url: string) => call("open_external_url", url),
   openFolder: (path: string) => call("open_folder", path),
+  openCmd: () => call("open_cmd"),
   forceCloseApp: () => call("force_close_app"),
+
+  logsList: () =>
+    call<{ ok: boolean; dir: string; active: string; files: RunLogEntry[] }>("logs_list"),
+  logsRead: (filename: string) =>
+    call<{ ok: boolean; filename: string; content: string; error?: string }>(
+      "logs_read",
+      filename
+    ),
+  logsDelete: (filename: string) =>
+    call<{ ok: boolean; files?: RunLogEntry[]; error?: string }>(
+      "logs_delete",
+      filename
+    ),
+  logsClearAll: () =>
+    call<{ ok: boolean; deleted: number; files: RunLogEntry[] }>("logs_clear_all"),
+  logsOpenFolder: () => call("logs_open_folder"),
 
   refreshDevices: () => call("refresh_devices"),
   selectDevice: (serial: string) => call("select_device", serial),

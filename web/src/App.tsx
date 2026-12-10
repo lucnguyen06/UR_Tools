@@ -34,8 +34,8 @@ import type {
 } from "./types";
 
 const DEFAULT_OPTIONS: FlashOptions = {
-  wipe_data: false,
-  erase_frp: false,
+  wipe_data: true,
+  erase_frp: true,
   skip_firmware: false,
   skip_lk: false,
   skip_preloader: false,
@@ -162,6 +162,11 @@ const Shell: React.FC<{
   // Global drag-drop visual indicator
   const [dropHover, setDropHover] = useState(false);
   const dragCounter = useRef(0);
+  const flashOptionsRef = useRef(flashOptions);
+
+  useEffect(() => {
+    flashOptionsRef.current = flashOptions;
+  }, [flashOptions]);
 
   const pushToast = useCallback(
     (kind: ToastItem["kind"], title: string, message?: string) => {
@@ -202,14 +207,23 @@ const Shell: React.FC<{
   // Bridge event subscriptions
   useEffect(() => {
     if (!initialReady) return;
+    let active = true;
+    let receivedLiveDeviceEvent = false;
     const unsubs = [
       onBridgeEvent("devices:updated", (p) => {
+        receivedLiveDeviceEvent = true;
         setDevices(p.devices || []);
         setActiveSerial(p.active_serial ?? null);
         if (p.device_info !== undefined) setDeviceInfo(p.device_info);
       }),
       onBridgeEvent("device:info", (p) => {
         setDeviceInfo(p.info || null);
+        if (p.device?.serial) {
+          setDevices((prev) =>
+            prev.some((d) => d.serial === p.device.serial) ? prev : [...prev, p.device]
+          );
+          setActiveSerial((prev) => prev ?? p.device.serial);
+        }
       }),
       onBridgeEvent("tools:updated", (p) => {
         setTools(p);
@@ -297,7 +311,7 @@ const Shell: React.FC<{
             : tr("Reboot to FastbootD"),
           cancelLabel: tr("Cancel"),
           onConfirm: () => {
-            bridge.switchModeAndWait(p.serial, p.target, p.options || flashOptions);
+            bridge.switchModeAndWait(p.serial, p.target, p.options || flashOptionsRef.current);
           },
         });
       }),
@@ -317,7 +331,7 @@ const Shell: React.FC<{
           onConfirm: () => {
             bridge.continueAfterModeSwitch(
               p.serial,
-              p.options || flashOptions,
+              p.options || flashOptionsRef.current,
               null
             );
           },
@@ -337,14 +351,14 @@ const Shell: React.FC<{
           onConfirm: () => {
             bridge.continueAfterModeSwitch(
               p.serial,
-              p.options || flashOptions,
+              p.options || flashOptionsRef.current,
               parts
             );
           },
           onCancel: () => {
             bridge.continueAfterModeSwitch(
               p.serial,
-              p.options || flashOptions,
+              p.options || flashOptionsRef.current,
               []
             );
           },
@@ -464,10 +478,21 @@ const Shell: React.FC<{
         pushToast(p.ok ? "success" : "error", p.ok ? tr("Completed!") : tr("Error"), p.message);
       }),
     ];
+    bridge.syncUiReady().then((res) => {
+      if (!active || receivedLiveDeviceEvent || !res) return;
+      if (Array.isArray(res.devices)) {
+        setDevices(res.devices);
+        setActiveSerial(res.active_serial ?? null);
+        if (res.device_info !== undefined) {
+          setDeviceInfo(res.device_info);
+        }
+      }
+    });
     return () => {
+      active = false;
       for (const unsub of unsubs) unsub();
     };
-  }, [initialReady, flashOptions, pushToast, tr]);
+  }, [initialReady, pushToast, tr]);
 
   // Native drag & drop events from PyWebView full path bridge
   useEffect(() => {
@@ -603,6 +628,12 @@ const Shell: React.FC<{
         flashProgress={flashProgress}
         romLibBusy={romLibBusy}
         romLibProgress={romLibProgress}
+        onOpenCmd={async () => {
+          const res = await bridge.openCmd();
+          if (!res?.ok && res?.error) {
+            pushToast("error", tr("Error"), res.error);
+          }
+        }}
         onOpenLogs={() => setLogsModalOpen(true)}
       />
 
@@ -839,21 +870,20 @@ const Shell: React.FC<{
       <LogsModal
         open={logsModalOpen}
         flashLogs={flashLogs}
-        terminalLogs={termLines}
+        flashRunning={flashState === "running"}
         onCopy={(content) => {
           navigator.clipboard.writeText(content);
           pushToast("success", tr("Copied"));
         }}
-        onClearFlash={() => setFlashLogs([])}
-        onClearTerminal={() => setTermLines([])}
-        onExportFlash={async () => {
-          const res = await bridge.exportFlashLog(flashLogs.join("\n"));
+        onExportLog={async (content) => {
+          const res = await bridge.exportFlashLog(content);
           if (res?.ok) {
             pushToast("success", tr("Saved"), res.filename);
           } else if (!res?.cancelled && res?.error) {
             pushToast("error", tr("Error"), res.error);
           }
         }}
+        onNotify={pushToast}
         onClose={() => setLogsModalOpen(false)}
       />
 

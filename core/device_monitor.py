@@ -1,4 +1,5 @@
 import logging
+import threading
 from core.events import WorkerThread, signal
 from core.adb_fastboot import ADBFastbootManager
 
@@ -14,12 +15,19 @@ class DeviceMonitor(WorkerThread):
     def __init__(self, manager: ADBFastbootManager):
         super().__init__()
         self.manager = manager
-        self._running = True
+        self._stop_event = threading.Event()
         self._paused = False
         self._last = None
 
+    def start(self):
+        with self._state_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop_event.clear()
+        super().start()
+
     def stop(self):
-        self._running = False
+        self._stop_event.set()
 
     def pause(self):
         """Tạm dừng giám sát (dùng khi đang flash)."""
@@ -31,13 +39,16 @@ class DeviceMonitor(WorkerThread):
         self._last = None  # Force re-scan ngay lần tiếp
 
     def run(self):
-        while self._running:
+        interval_sec = self.POLL_INTERVAL / 1000.0
+        while not self._stop_event.is_set():
             if not self._paused:
                 try:
                     devs = self.manager.get_devices() if self.manager.is_available() else []
                 except Exception:
                     devs = []
+                if self._stop_event.is_set():
+                    break
                 if devs != self._last:
                     self._last = devs
                     self.devices_signal.emit(devs)
-            self.msleep(self.POLL_INTERVAL)
+            self._stop_event.wait(interval_sec)

@@ -330,9 +330,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   aria-selected={options.wipe_data}
                   disabled={isBusy}
                   className={`segmented-btn ${options.wipe_data ? "active" : ""}`}
-                  onClick={() =>
-                    onChangeOptions({ ...options, wipe_data: true })
-                  }
+                  onClick={() => {
+                    if (!options.wipe_data) {
+                      onChangeOptions({ ...options, wipe_data: true, erase_frp: true });
+                    }
+                  }}
                 >
                   {tr("Clean Flash (Format Data)")}
                 </button>

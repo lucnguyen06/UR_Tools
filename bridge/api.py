@@ -6,6 +6,7 @@ import logging
 import os
 import platform
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -24,7 +25,21 @@ from core.downloader import PlatformToolsDownloader
 from core.driver_service import DriverCheckWorker, DriverInstallWorker
 from core.events import WorkerThread, signal
 from core.flash_worker import FlashWorker
-from core.gdrive import GDriveClient, GDriveDownloadWorker, GDriveSearchWorker, human_size
+from core.gdrive import (
+    GDriveClient,
+    GDriveDownloadWorker,
+    GDriveSearchWorker,
+    human_size,
+    split_query_and_os_filters,
+)
+from core.log_store import (
+    RunLogSession,
+    clear_run_logs,
+    delete_run_log,
+    list_run_logs,
+    logs_dir,
+    read_run_log,
+)
 from core.otp_service import generate_session_code, init_flash_session, verify_otp
 from core.rom_planner import (
     OTP_FLASH_VERIFICATION,
@@ -43,7 +58,7 @@ from core.scrcpy_service import SCRCPY_RELEASES_URL, ScrcpyProcess, build_scrcpy
 from core.terminal_runner import CommandRunner, build_drop_command, inspect_dropped_file, resolve_command
 from core.translator import LANGUAGES, TRANSLATIONS, get_language, language_notifier, set_language, tr
 
-ROM_FOLDER_ID = "1AyblSimZU3gz9GlsA62UMuyQJFCeYGN8"
+ROM_FOLDER_ID = "1hxTHOs5ua7Q5uWs236hGW_6X7jxaifKq"
 THEME_KEYS = ("Dark", "Light", "System")
 
 
@@ -154,9 +169,11 @@ class RebootWaiter(WorkerThread):
         self.serial = serial
         self.timeout = timeout
         self._cancelled = False
+        self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
         self._cancelled = True
+        self._cancel_event.set()
 
     def run(self) -> None:
         self.log_signal.emit(tr("Waiting for device to enter FASTBOOT..."))
@@ -171,7 +188,7 @@ class RebootWaiter(WorkerThread):
                     self.log_signal.emit(tr("Device entered FASTBOOT: {0}").format(d["serial"]))
                     self.done_signal.emit(True, d["serial"])
                     return
-            self.msleep(2000)
+            self._cancel_event.wait(2.0)
         if not self._cancelled:
             self.done_signal.emit(False, tr("Timeout: Device did not enter FASTBOOT in 30 seconds."))
 
@@ -189,9 +206,12 @@ class AppApi:
 
         self._window: webview.Window | None = None
         self._loaded = False
+        self._closing = False
+        self._cleaned_up = False
         self._force_closing = False
         self._emit_lock = threading.Lock()
         self._buf_lock = threading.Lock()
+        self._cleanup_lock = threading.Lock()
 
         # Device state
         self._devices: list[dict[str, Any]] = []
@@ -212,7 +232,9 @@ class AppApi:
         self._flash_steps: list[dict[str, Any]] = []
         self._flash_start_ts = 0.0
 
-        # Batched logs
+        # Batched logs & per-run persistent log file
+        self._logs_dir = logs_dir(self._app_dir)
+        self._run_log: RunLogSession | None = None
         self._flash_log_buf: list[str] = []
         self._terminal_log_buf: list[str] = []
         self._flush_timer: threading.Timer | None = None
@@ -245,6 +267,7 @@ class AppApi:
         self._window = window
         window.events.loaded += self._on_window_loaded
         window.events.closing += self._on_window_closing
+        window.events.closed += self._on_window_closed
 
     def _on_window_loaded(self) -> None:
         self._loaded = True
@@ -272,28 +295,45 @@ class AppApi:
         if paths:
             self._emit("app:file_dropped", {"paths": paths})
 
+    def _prepare_close(self) -> None:
+        self._closing = True
+        self._loaded = False
+        self._romlib_gen += 1
+        with self._buf_lock:
+            if self._flush_timer is not None:
+                self._flush_timer.cancel()
+                self._flush_timer = None
+            self._flash_log_buf.clear()
+            self._terminal_log_buf.clear()
+        self.monitor.stop()
+
     def _on_window_closing(self) -> bool:
         if self.is_flashing() and not self._force_closing:
-            self._emit("app:confirm_close", {})
+            self._emit_async("app:confirm_close", {})
             return False
-        self.cleanup()
+        self._prepare_close()
         return True
+
+    def _on_window_closed(self) -> None:
+        self.cleanup()
 
     def force_close_app(self) -> dict[str, Any]:
         self._force_closing = True
-        self.cleanup()
+        self._prepare_close()
         if self._window:
             try:
                 self._window.destroy()
             except Exception:
                 pass
+        else:
+            self.cleanup()
         return {"ok": True}
 
     def is_flashing(self) -> bool:
         return bool(self._flash_worker and self._flash_worker.isRunning())
 
     def _emit(self, event: str, payload: Any) -> None:
-        if not self._window or not self._loaded:
+        if self._closing or not self._window or not self._loaded:
             return
         try:
             js = (
@@ -301,12 +341,33 @@ class AppApi:
                 f"{json.dumps(event)}, {json.dumps(payload, ensure_ascii=False)});"
             )
             with self._emit_lock:
-                self._window.evaluate_js(js)
+                if self._closing or not self._window or not self._loaded:
+                    return
+                if hasattr(self._window, "run_js"):
+                    self._window.run_js(js)
+                else:
+                    self._window.evaluate_js(js)
         except Exception:
             pass
 
+    def _emit_async(self, event: str, payload: Any) -> None:
+        if self._closing or not self._window or not self._loaded:
+            return
+        threading.Thread(
+            target=self._emit,
+            args=(event, payload),
+            name="ntflash-emit",
+            daemon=True,
+        ).start()
+
     def _queue_log(self, channel: str, text: str) -> None:
+        if channel == "flash" and self._run_log is not None:
+            self._run_log.write(text)
+        if self._closing:
+            return
         with self._buf_lock:
+            if self._closing:
+                return
             if channel == "flash":
                 self._flash_log_buf.append(text)
             else:
@@ -317,8 +378,14 @@ class AppApi:
                 self._flush_timer.start()
 
     def _flush_logs(self) -> None:
+        if self._closing:
+            return
         with self._buf_lock:
             self._flush_timer = None
+            if self._closing:
+                self._flash_log_buf.clear()
+                self._terminal_log_buf.clear()
+                return
             flash_lines = self._flash_log_buf[:]
             self._flash_log_buf.clear()
             term_lines = self._terminal_log_buf[:]
@@ -333,13 +400,16 @@ class AppApi:
     # ══════════════════════════════════════════════════════════
     def get_initial_state(self) -> dict[str, Any]:
         self._loaded = True
-        if not self.monitor.isRunning():
+        if not self._closing and not self.monitor.isRunning():
             self.monitor.start()
 
         cfg = load_config()
         theme = cfg.get("theme", "Dark")
         if theme not in THEME_KEYS:
             theme = "Dark"
+
+        tools = self._tools_status()
+        has_7z = has_7z_support()
 
         return {
             "platform": sys.platform,
@@ -348,8 +418,8 @@ class AppApi:
             "languages": list(LANGUAGES),
             "translations": TRANSLATIONS,
             "theme": theme,
-            "tools": self._tools_status(),
-            "devices": self._devices,
+            "tools": tools,
+            "devices": list(self._devices),
             "active_serial": self._active_serial,
             "device_info": self._device_info,
             "rom": self._rom_pkg.to_dict() if self._rom_pkg else None,
@@ -361,7 +431,7 @@ class AppApi:
             },
             "romlib": {
                 "dest": cfg.get("gdrive_dest") or _default_rom_dest(),
-                "has_7z": has_7z_support(),
+                "has_7z": has_7z,
                 "busy": self._romlib_busy,
                 "entries": self._format_romlib_entries(self._romlib_entries),
                 "output_folder": self._romlib_output_folder,
@@ -371,6 +441,16 @@ class AppApi:
                 "path": self._scrcpy_path or "",
                 "running": bool(self._scrcpy_proc and self._scrcpy_proc.isRunning()),
             },
+        }
+
+    def sync_ui_ready(self) -> dict[str, Any]:
+        self._loaded = True
+        if not self._closing and not self.monitor.isRunning():
+            self.monitor.start()
+        return {
+            "devices": list(self._devices),
+            "active_serial": self._active_serial,
+            "device_info": self._device_info,
         }
 
     def _tools_status(self) -> dict[str, Any]:
@@ -429,6 +509,73 @@ class AppApi:
                 webbrowser.open(f"file://{os.path.abspath(path)}")
             return {"ok": True}
         return {"ok": False}
+
+    def _resolve_cmd_dir(self) -> str:
+        self.manager.detect_paths()
+        for tool_path in (self.manager.adb_path, self.manager.fastboot_path):
+            if tool_path:
+                parent = os.path.dirname(os.path.abspath(tool_path))
+                if os.path.isdir(parent):
+                    return parent
+        local_pt = os.path.join(self._app_dir, "platform-tools")
+        if os.path.isdir(local_pt):
+            return local_pt
+        if os.path.isdir(self._app_dir):
+            return self._app_dir
+        return os.getcwd()
+
+    def open_cmd(self) -> dict[str, Any]:
+        target_dir = self._resolve_cmd_dir()
+        env = os.environ.copy()
+        adb_name = "adb.exe" if sys.platform == "win32" else "adb"
+        fb_name = "fastboot.exe" if sys.platform == "win32" else "fastboot"
+        has_tools_in_dir = (
+            os.path.isfile(os.path.join(target_dir, adb_name))
+            or os.path.isfile(os.path.join(target_dir, fb_name))
+        )
+        if has_tools_in_dir or self.manager.is_available():
+            cur_path = env.get("PATH", "")
+            parts = [p for p in cur_path.split(os.pathsep) if p]
+            norm_target = os.path.normcase(os.path.abspath(target_dir))
+            if not any(os.path.normcase(os.path.abspath(p)) == norm_target for p in parts):
+                env["PATH"] = f"{target_dir}{os.pathsep}{cur_path}" if cur_path else target_dir
+
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(
+                    ["cmd.exe", "/K"],
+                    cwd=target_dir,
+                    env=env,
+                    creationflags=subprocess.CREATE_NEW_CONSOLE,
+                    close_fds=True,
+                )
+            elif sys.platform == "darwin":
+                subprocess.Popen(
+                    ["open", "-a", "Terminal", target_dir],
+                    env=env,
+                    close_fds=True,
+                )
+            else:
+                term = next(
+                    (
+                        shutil.which(name)
+                        for name in (
+                            "x-terminal-emulator",
+                            "gnome-terminal",
+                            "konsole",
+                            "xfce4-terminal",
+                            "xterm",
+                        )
+                        if shutil.which(name)
+                    ),
+                    None,
+                )
+                if not term:
+                    return {"ok": False, "error": tr("No supported terminal emulator found.")}
+                subprocess.Popen([term], cwd=target_dir, env=env, close_fds=True)
+            return {"ok": True, "cwd": target_dir}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
 
     # ══════════════════════════════════════════════════════════
     #  DEVICE TELEMETRY & QUICK REBOOT
@@ -712,6 +859,7 @@ class AppApi:
             self._flash_state = "running"
             self._flash_progress = 0
             self._flash_start_ts = time.monotonic()
+            self._begin_run_log(serial=d["serial"], options_dict=opts_dict)
             self._emit("flash:state", {"state": "running", "label": tr("Flashing"), "clear_log": True})
             self._queue_log("flash", tr("Rebooting device to Bootloader..."))
 
@@ -719,6 +867,7 @@ class AppApi:
             if not ok:
                 msg = tr("Cannot reboot to bootloader: {0}").format(err)
                 self._queue_log("flash", f"✖ {msg}")
+                self._finish_run_log("fail", msg)
                 self._flash_state = "error"
                 self._emit("flash:finished", {"ok": False, "message": msg, "state": "error"})
                 return {"ok": False, "error": msg}
@@ -734,6 +883,43 @@ class AppApi:
 
         return self._execute_fastboot_flash(d["serial"], opts_dict, approved_lk, skip_mode_prompt=False)
 
+    def _begin_run_log(self, serial: str = "", options_dict: dict[str, Any] | None = None) -> None:
+        if self._run_log is not None:
+            return
+        info = self._device_info or {}
+        codename = info.get("codename") or self._device_product or ""
+        if codename in ("N/A", "—"):
+            codename = ""
+        device_name = info.get("name") or ""
+        if device_name in ("N/A", "—"):
+            device_name = ""
+        rom_name = (
+            os.path.basename(self._rom_pkg.source_path)
+            if self._rom_pkg and self._rom_pkg.source_path
+            else ""
+        )
+        brand = self._rom_pkg.brand if self._rom_pkg else ""
+        try:
+            self._run_log = RunLogSession(
+                self._logs_dir,
+                codename=codename,
+                device_name=device_name,
+                serial=serial or (self._active_serial or ""),
+                rom_name=rom_name,
+                brand=brand,
+                options=options_dict or {},
+            )
+        except OSError:
+            logging.exception("Could not open run log file")
+            self._run_log = None
+
+    def _finish_run_log(self, status: str, message: str = "") -> None:
+        session = self._run_log
+        if session is None:
+            return
+        self._run_log = None
+        session.finish(status, message)
+
     def _on_adb_reboot_done(
         self,
         success: bool,
@@ -745,6 +931,7 @@ class AppApi:
         if not success:
             self._flash_state = "error"
             self._queue_log("flash", f"✖ {serial_or_error}")
+            self._finish_run_log("fail", serial_or_error)
             self._emit("flash:finished", {"ok": False, "message": serial_or_error, "state": "error"})
             return
         self._queue_log("flash", "")
@@ -828,6 +1015,7 @@ class AppApi:
         self._flash_progress = 0
         self._flash_start_ts = time.monotonic()
 
+        self._begin_run_log(serial=serial, options_dict=options_dict)
         self._emit("flash:steps", {"steps": self._flash_steps})
         self._emit("flash:state", {"state": "running", "label": tr("Flashing")})
 
@@ -898,6 +1086,7 @@ class AppApi:
             )
         else:
             self._queue_log("flash", f"✖ {serial_or_error}")
+            self._finish_run_log("fail", serial_or_error)
             self._emit("flash:mode_switched", {"ok": False, "error": serial_or_error})
 
     def continue_after_mode_switch(
@@ -932,8 +1121,12 @@ class AppApi:
             self._flash_progress = 100
             for step in self._flash_steps:
                 step["status"] = FlashWorker.SUCCESS
+            status = "ok"
         else:
             self._flash_state = "error"
+            cancelled = bool(getattr(self._flash_worker, "_cancelled", False))
+            status = "aborted" if cancelled else "fail"
+        self._finish_run_log(status, message)
         self._emit(
             "flash:finished",
             {
@@ -945,12 +1138,61 @@ class AppApi:
         )
 
     def cancel_flash(self) -> dict[str, Any]:
+        cancelled_waiter = False
         if self._reboot_waiter and self._reboot_waiter.isRunning():
             self._reboot_waiter.cancel()
+            cancelled_waiter = True
         if self._flash_worker and self._flash_worker.isRunning():
             self._flash_worker.cancel()
             return {"ok": True}
+        if cancelled_waiter:
+            self._finish_run_log("aborted", tr("Cancelled."))
+            return {"ok": True}
         return {"ok": False}
+
+    def logs_list(self) -> dict[str, Any]:
+        os.makedirs(self._logs_dir, exist_ok=True)
+        active = self._run_log.filename if self._run_log else ""
+        return {
+            "ok": True,
+            "dir": self._logs_dir,
+            "active": active,
+            "files": list_run_logs(self._logs_dir, active_filename=active),
+        }
+
+    def logs_read(self, filename: str) -> dict[str, Any]:
+        ok, data = read_run_log(self._logs_dir, filename)
+        return {
+            "ok": ok,
+            "filename": filename,
+            "content": data if ok else "",
+            "error": "" if ok else data,
+        }
+
+    def logs_delete(self, filename: str) -> dict[str, Any]:
+        active = self._run_log.filename if self._run_log else ""
+        if active and filename == active:
+            return {"ok": False, "error": tr("Cannot delete a log while it is actively being written.")}
+        ok, err = delete_run_log(self._logs_dir, filename)
+        if not ok:
+            return {"ok": False, "error": err}
+        return {
+            "ok": True,
+            "files": list_run_logs(self._logs_dir, active_filename=active),
+        }
+
+    def logs_clear_all(self) -> dict[str, Any]:
+        active = self._run_log.filename if self._run_log else ""
+        deleted = clear_run_logs(self._logs_dir, keep_filename=active)
+        return {
+            "ok": True,
+            "deleted": deleted,
+            "files": list_run_logs(self._logs_dir, active_filename=active),
+        }
+
+    def logs_open_folder(self) -> dict[str, Any]:
+        os.makedirs(self._logs_dir, exist_ok=True)
+        return self.open_folder(self._logs_dir)
 
     def reply_flash_continue(self, yes: bool) -> dict[str, Any]:
         if self._flash_worker:
@@ -1005,6 +1247,7 @@ class AppApi:
                 "id": entry.get("id", ""),
                 "name": entry.get("name", ""),
                 "path": entry.get("path", "") or "",
+                "os_version": entry.get("os_version", "") or "",
                 "size": entry.get("size"),
                 "size_text": human_size(entry.get("size")) or "—",
             })
@@ -1060,7 +1303,7 @@ class AppApi:
     def romlib_search(self, query: str) -> dict[str, Any]:
         if self._romlib_busy:
             return {"ok": False}
-        codenames = [c.strip() for c in (query or "").replace(",", " ").split() if c.strip()]
+        codenames, os_filters = split_query_and_os_filters(query)
         if not codenames:
             return {"ok": False, "error": tr("Enter a codename or detect the connected device.")}
 
@@ -1068,11 +1311,20 @@ class AppApi:
         self._romlib_pending_config = ""
         self._romlib_output_folder = ""
         self._romlib_set_busy(True)
-        msg = tr("Searching for {0}...").format(", ".join(codenames))
+        query_label = ", ".join(codenames)
+        if os_filters:
+            query_label = f"{query_label} ({', '.join(os_filters)})"
+        msg = tr("Searching for {0}...").format(query_label)
         self._emit("romlib:status", {"text": msg})
 
         gen = self._romlib_begin()
-        worker = GDriveSearchWorker(GDriveClient(), codenames, folder_id=ROM_FOLDER_ID, recursive=True)
+        worker = GDriveSearchWorker(
+            GDriveClient(),
+            codenames,
+            folder_id=ROM_FOLDER_ID,
+            recursive=True,
+            os_filters=os_filters,
+        )
         worker.done_signal.connect(lambda entries, g=gen: self._on_romlib_search_done(entries, g))
         worker.error_signal.connect(lambda err, g=gen: self._on_romlib_search_err(err, g))
         worker.finished.connect(lambda g=gen: self._on_romlib_worker_finished(g))
@@ -1209,7 +1461,7 @@ class AppApi:
             return self.load_rom_path(target)
         return {"ok": False}
 
-    def romlib_cancel(self) -> dict[str, Any]:
+    def _cancel_romlib_workers(self, emit: bool = True) -> None:
         self._romlib_gen += 1
         self._retired_workers = {w for w in self._retired_workers if w.isRunning()}
         for w in (
@@ -1226,9 +1478,15 @@ class AppApi:
             w.disconnect()
             if w.isRunning():
                 self._retired_workers.add(w)
-        self._romlib_set_busy(False)
-        self._emit("romlib:speed", {"text": ""})
-        self._emit("romlib:status", {"text": tr("Cancelled by user.")})
+        if emit and not self._closing:
+            self._romlib_set_busy(False)
+            self._emit("romlib:speed", {"text": ""})
+            self._emit("romlib:status", {"text": tr("Cancelled by user.")})
+        else:
+            self._romlib_busy = False
+
+    def romlib_cancel(self) -> dict[str, Any]:
+        self._cancel_romlib_workers(emit=True)
         return {"ok": True}
 
     # ══════════════════════════════════════════════════════════
@@ -1429,39 +1687,73 @@ class AppApi:
     #  CLEANUP
     # ══════════════════════════════════════════════════════════
     def cleanup(self) -> None:
-        if self._flush_timer is not None:
-            self._flush_timer.cancel()
-            self._flush_timer = None
+        with self._cleanup_lock:
+            if self._cleaned_up:
+                return
+            self._cleaned_up = True
+            self._prepare_close()
 
-        self.monitor.stop()
-        self.monitor.wait(2000)
+            try:
+                language_notifier.language_changed.disconnect(self._on_language_changed)
+            except Exception:
+                pass
+            try:
+                self.monitor.devices_signal.disconnect()
+            except Exception:
+                pass
 
-        for w in (
-            self._pt_downloader,
-            self._flash_worker,
-            self._extract_worker,
-            self._reboot_waiter,
-            self._terminal_runner,
-            self._scrcpy_proc,
-        ):
-            if w is not None and w.isRunning():
-                cancel = getattr(w, "cancel", None)
-                if callable(cancel):
-                    cancel()
-                w.wait(2000)
+            self._cancel_romlib_workers(emit=False)
 
-        self.romlib_cancel()
-        for w in list(self._retired_workers):
-            if w.isRunning():
-                w.wait(1500)
+            candidates = [
+                self._info_worker,
+                self._pt_downloader,
+                self._flash_worker,
+                self._extract_worker,
+                self._reboot_waiter,
+                self._terminal_runner,
+                self._scrcpy_proc,
+                self._driver_checker,
+                self._driver_installer,
+                *list(self._retired_workers),
+            ]
+            seen_ids: set[int] = set()
+            running: list[WorkerThread] = []
+            for w in candidates:
+                if w is None or id(w) in seen_ids:
+                    continue
+                seen_ids.add(id(w))
+                try:
+                    w.disconnect()
+                except Exception:
+                    pass
+                if w.isRunning():
+                    cancel = getattr(w, "cancel", None)
+                    if callable(cancel):
+                        try:
+                            cancel()
+                        except Exception:
+                            pass
+                    running.append(w)
 
-        if self._driver_installer and self._driver_installer.isRunning():
-            self._driver_installer.wait(2000)
+            if self.monitor.isRunning():
+                self.monitor.wait(400)
 
-        edl_temp = os.path.join(tempfile.gettempdir(), "ntflashtool_edl")
-        if os.path.exists(edl_temp):
-            shutil.rmtree(edl_temp, ignore_errors=True)
+            deadline = time.monotonic() + 1.5
+            for w in running:
+                if not w.isRunning():
+                    continue
+                remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+                if remaining_ms == 0:
+                    break
+                w.wait(remaining_ms)
 
-        usb_dir = os.path.join(self._app_dir, "usb_driver")
-        if os.path.exists(usb_dir):
-            shutil.rmtree(usb_dir, ignore_errors=True)
+            if self._run_log is not None:
+                self._finish_run_log("aborted", "Application closed during flash.")
+
+            edl_temp = os.path.join(tempfile.gettempdir(), "ntflashtool_edl")
+            if os.path.exists(edl_temp):
+                shutil.rmtree(edl_temp, ignore_errors=True)
+
+            usb_dir = os.path.join(self._app_dir, "usb_driver")
+            if os.path.exists(usb_dir):
+                shutil.rmtree(usb_dir, ignore_errors=True)

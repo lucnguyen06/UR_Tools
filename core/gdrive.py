@@ -60,6 +60,27 @@ _CONTENT_RANGE_RE = re.compile(r"/(\d+)\s*$")
 
 # Khớp codename ngắn hơn ngưỡng này thì bỏ, tránh khớp nhầm từ chung
 MIN_CODENAME_LEN = 4
+_IGNORED_ROM_SUBFOLDERS = frozenset({"source"})
+_OS_FOLDER_RE = re.compile(r"^(?:hyper\s*)?os[\s._-]*(\d+(?:\.\d+)?)$", re.IGNORECASE)
+_NAMED_OS_FOLDER_RE = re.compile(
+    r"^(coloros|miui|oxygenos|realmeui)[\s._-]*(\d+(?:\.\d+)?)$", re.IGNORECASE
+)
+_NAMED_OS_CANONICAL = {
+    "coloros": "ColorOS",
+    "miui": "MIUI",
+    "oxygenos": "OxygenOS",
+    "realmeui": "RealmeUI",
+}
+_NUMERIC_VER_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_OS_FILE_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:hyperos[\s._-]*|os)(\d+)(?:\.(\d+))?(?:\.(\d+))?",
+    re.IGNORECASE,
+)
+_NAMED_OS_FILE_RE = re.compile(
+    r"(?:^|[^a-z0-9])(coloros|miui|oxygenos|realmeui)[\s._-]*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_VERSION_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)")
 
 
 class GDriveError(Exception):
@@ -192,6 +213,69 @@ def human_duration(seconds):
 
 def _norm_codename(text):
     return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def extract_os_version(folder_parts, filename=""):
+    """Suy ra phiên bản OS từ đường dẫn thư mục trước, sau đó mới tới tên file."""
+    parts = [str(p).strip() for p in (folder_parts or ()) if str(p).strip()]
+    for i in range(len(parts) - 1, -1, -1):
+        seg = parts[i]
+        m = _OS_FOLDER_RE.match(seg)
+        if m:
+            return f"OS{m.group(1)}"
+        m = _NAMED_OS_FOLDER_RE.match(seg)
+        if m:
+            brand = _NAMED_OS_CANONICAL.get(m.group(1).lower(), m.group(1))
+            return f"{brand} {m.group(2)}"
+        if i + 1 < len(parts):
+            if seg.lower() in ("hyperos", "hyperur", "os") and _NUMERIC_VER_RE.match(parts[i + 1]):
+                return f"OS{parts[i + 1]}"
+
+    fname = filename or ""
+    m = _OS_FILE_RE.search(fname)
+    if m:
+        major, minor, patch = m.group(1), m.group(2), m.group(3)
+        if minor and minor != "0" and not patch:
+            return f"OS{major}.{minor}"
+        return f"OS{major}"
+    m = _NAMED_OS_FILE_RE.search(fname)
+    if m:
+        brand = _NAMED_OS_CANONICAL.get(m.group(1).lower(), m.group(1))
+        return f"{brand} {m.group(2)}"
+    return ""
+
+
+def _os_sort_key(os_version):
+    """Sắp xếp OS version lớn hơn lên trước (OS4 < OS3 < OS2 < '')."""
+    m = _VERSION_NUM_RE.search(os_version or "")
+    if not m:
+        return (1, 0.0)
+    try:
+        return (0, -float(m.group(1)))
+    except ValueError:
+        return (1, 0.0)
+
+
+def split_query_and_os_filters(query):
+    """Tách danh sách codename và bộ lọc OS version (vd ``'fuxi os2'``)."""
+    tokens = [t.strip() for t in (query or "").replace(",", " ").split() if t.strip()]
+    if not tokens:
+        return [], []
+    codenames = []
+    os_filters = []
+    seen_os = set()
+    for tok in tokens:
+        if _OS_FOLDER_RE.match(tok) or _NAMED_OS_FOLDER_RE.match(tok):
+            norm_os = extract_os_version([tok])
+            key = norm_os.lower()
+            if norm_os and key not in seen_os:
+                seen_os.add(key)
+                os_filters.append(norm_os)
+        else:
+            codenames.append(tok)
+    if not codenames:
+        return tokens, []
+    return codenames, os_filters
 
 
 def name_matches_codename(name, codenames, min_len=MIN_CODENAME_LEN):
@@ -597,12 +681,12 @@ class GDriveClient:
 
     # ── Tìm ROM theo codename ────────────────────────────────
     def search_roms(self, codenames, folder_id="", recursive=True,
-                    max_items=200, cancel=None):
+                    max_items=200, cancel=None, os_filters=None):
         """Tìm file ROM khớp codename.
 
         Có token: tìm trong toàn bộ Drive, hoặc chỉ trong cây thư mục
-        ``folder_id`` (tìm thư mục mang tên codename rồi lấy file bên trong —
-        nhanh hơn nhiều so với quét toàn bộ cây).
+        ``folder_id`` (tìm thư mục mang tên codename rồi quét đệ quy các thư mục
+        phiên bản OS bên trong, bỏ qua thư mục ``Source``).
         Không có token: quét thư mục public rồi lọc tên.
         """
         codenames = [c for c in (codenames or []) if _norm_codename(c)]
@@ -611,18 +695,30 @@ class GDriveClient:
 
         if self._has_token():
             if folder_id:
-                return self._search_service_in_folder(
-                    codenames, folder_id, max_items, cancel)
-            return self._search_service(codenames, max_items, cancel)
+                results = self._search_service_in_folder(
+                    codenames, folder_id, max_items, cancel, recursive=recursive)
+            else:
+                results = self._search_service(codenames, max_items, cancel)
+        else:
+            if not folder_id:
+                raise GDriveError(
+                    tr("Enter a Google Drive folder, or put token.enc next to the app to search the whole drive."))
+            entries = self.scan(folder_id, recursive=recursive,
+                                max_items=1000, cancel=cancel)
+            results = []
+            for e in entries:
+                if not name_matches_codename(e.get("name", ""), codenames):
+                    continue
+                item = dict(e)
+                folder_parts = [p for p in (e.get("path") or "").split("/")[:-1] if p]
+                item["path"] = "/".join(folder_parts)
+                item["os_version"] = extract_os_version(folder_parts, e.get("name", ""))
+                results.append(item)
+            results = self._sort_found(results, codenames)
 
-        if not folder_id:
-            raise GDriveError(
-                tr("Enter a Google Drive folder, or put token.enc next to the app to search the whole drive."))
-        entries = self.scan(folder_id, recursive=recursive,
-                            max_items=1000, cancel=cancel)
-        results = [e for e in entries
-                   if name_matches_codename(e.get("name", ""), codenames)]
-        results.sort(key=lambda e: 0 if _exact_codename(e.get("name", ""), codenames) else 1)
+        if os_filters:
+            wanted = {str(f).strip().lower() for f in os_filters if str(f).strip()}
+            results = [e for e in results if (e.get("os_version") or "").lower() in wanted]
         return results[:max_items]
 
     # ── Truy vấn cha/con (để biết file có nằm trong thư mục gốc) ──
@@ -658,22 +754,24 @@ class GDriveClient:
             current = parent_id
         return None
 
-    def _search_service_in_folder(self, codenames, folder_id, max_items, cancel):
+    def _search_service_in_folder(self, codenames, folder_id, max_items, cancel, recursive=True):
         """Tìm ROM trong một cây thư mục Drive.
 
-        Cấu trúc thường gặp là ``Brand/Version/CODENAME/*.zip`` nên tìm theo
-        tên thư mục codename sẽ nhanh hơn quét đệ quy toàn bộ cây.
+        Hỗ trợ cả ``CODENAME/*.zip``, ``CODENAME/OS3/*.zip`` và
+        ``HyperOS/4/CODENAME/*.zip``; bỏ qua thư mục tiện ích ``Source``.
         """
         results = []
         seen = set()
         meta_cache = {}
 
-        def add(entry, path_parts):
+        def add(entry, folder_parts):
             if entry["id"] in seen:
                 return False
             seen.add(entry["id"])
+            clean_parts = [p for p in folder_parts if p]
             item = dict(entry)
-            item["path"] = "/".join([p for p in path_parts if p])
+            item["path"] = "/".join(clean_parts)
+            item["os_version"] = extract_os_version(clean_parts, entry.get("name", ""))
             results.append(item)
             return len(results) >= max_items
 
@@ -688,7 +786,7 @@ class GDriveClient:
             if not safe:
                 continue
             found_folders = 0
-            # 1. Thư mục mang tên codename → lấy file nén bên trong
+            # 1. Thư mục mang tên codename → quét file nén & các thư mục ver OS bên trong
             folder_query = ("name contains '{0}' and mimeType = '{1}' and trashed = false"
                             .format(safe, API_FOLDER_MIME))
             page_token = None
@@ -698,25 +796,41 @@ class GDriveClient:
                 data = self._service_list(folder_query, page_token, cancel)
                 for f in data.get("files", []):
                     folder_entry = self._entry_from_service(f)
+                    if not name_matches_codename(folder_entry["name"], codenames):
+                        continue
                     ancestors = ancestors_of(folder_entry["id"])
                     if ancestors is None:
                         continue  # không thuộc thư mục ROM
                     found_folders += 1
-                    try:
-                        children = self.list_entries(folder_entry["id"])
-                    except GDriveError:
-                        continue
-                    for child in children:
-                        if child["is_folder"] or not archive_kind(child["name"]):
-                            continue
-                        if add(child, ancestors + [folder_entry["name"], child["name"]]):
+                    sub_max_depth = 3 if recursive else 0
+                    queue = [(folder_entry["id"], ancestors + [folder_entry["name"]], 0)]
+                    visited_sub = set()
+                    while queue and len(visited_sub) < 50:
+                        if cancel and cancel():
                             return self._sort_found(results, codenames)
+                        cur_id, cur_parts, depth = queue.pop(0)
+                        if cur_id in visited_sub:
+                            continue
+                        visited_sub.add(cur_id)
+                        try:
+                            children = self.list_entries(cur_id)
+                        except GDriveError:
+                            continue
+                        for child in children:
+                            if child["is_folder"]:
+                                if child["name"].strip().lower() in _IGNORED_ROM_SUBFOLDERS:
+                                    continue
+                                if depth < sub_max_depth and len(visited_sub) < 50:
+                                    queue.append((child["id"], cur_parts + [child["name"]], depth + 1))
+                            elif archive_kind(child["name"]):
+                                if add(child, cur_parts):
+                                    return self._sort_found(results, codenames)
                 page_token = data.get("nextPageToken")
                 if not page_token:
                     break
 
-            # 2. Chỉ khi không có thư mục codename: tìm file nén tên chứa codename
-            if found_folders:
+            # 2. Khi không tìm thấy file nào trong thư mục codename: tìm file nén tên chứa codename
+            if found_folders and results:
                 continue
             file_query = "name contains '{0}' and trashed = false".format(safe)
             page_token = None
@@ -733,7 +847,7 @@ class GDriveClient:
                     ancestors = ancestors_of(entry["id"])
                     if ancestors is None:
                         continue
-                    if add(entry, ancestors + [entry["name"]]):
+                    if add(entry, ancestors):
                         return self._sort_found(results, codenames)
                 page_token = data.get("nextPageToken")
                 if not page_token:
@@ -744,8 +858,14 @@ class GDriveClient:
     @staticmethod
     def _sort_found(results, codenames):
         results.sort(key=lambda e: (
+            (e.get("path") or "").lower(),
+            (e.get("name") or "").lower(),
+        ))
+        results.sort(key=lambda e: e.get("modified") or "", reverse=True)
+        results.sort(key=lambda e: (
             0 if _exact_codename(e.get("name", ""), codenames) else 1,
-            (e.get("path") or "").lower()))
+            _os_sort_key(e.get("os_version", "")),
+        ))
         return results
 
     def _search_service(self, codenames, max_items, cancel):
@@ -769,14 +889,13 @@ class GDriveClient:
                     if entry["id"] in seen:
                         continue
                     seen.add(entry["id"])
-                    entry["path"] = entry["name"]
+                    entry["path"] = ""
+                    entry["os_version"] = extract_os_version([], entry.get("name", ""))
                     results.append(entry)
                 page_token = data.get("nextPageToken")
                 if not page_token:
                     break
-        results.sort(key=lambda e: (
-            0 if _exact_codename(e.get("name", ""), codenames) else 1,
-            -int(e.get("size") or 0)))
+        results = self._sort_found(results, codenames)
         return results[:max_items]
 
     # ── Tải file ──────────────────────────────────────────────
@@ -1309,12 +1428,13 @@ class GDriveSearchWorker(WorkerThread):
     done_signal = signal(list)
     error_signal = signal(str)
 
-    def __init__(self, client, codenames, folder_id="", recursive=True, parent=None):
+    def __init__(self, client, codenames, folder_id="", recursive=True, os_filters=None, parent=None):
         super().__init__(parent)
         self.client = client
         self.codenames = codenames
         self.folder_id = folder_id
         self.recursive = recursive
+        self.os_filters = os_filters
         self._cancelled = False
 
     def cancel(self):
@@ -1324,7 +1444,8 @@ class GDriveSearchWorker(WorkerThread):
         try:
             entries = self.client.search_roms(
                 self.codenames, folder_id=self.folder_id,
-                recursive=self.recursive, cancel=lambda: self._cancelled)
+                recursive=self.recursive, cancel=lambda: self._cancelled,
+                os_filters=self.os_filters)
             if not self._cancelled:
                 self.done_signal.emit(entries)
         except Exception as e:

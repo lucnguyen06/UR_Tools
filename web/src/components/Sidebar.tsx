@@ -2,10 +2,10 @@ import React from "react";
 import {
   ArrowUpCircle,
   CloudDownload,
-  Cpu,
   Folder,
   Settings,
   Smartphone,
+  Terminal,
   Wrench,
 } from "lucide-react";
 import { useI18n } from "../i18n/useI18n";
@@ -18,6 +18,7 @@ interface SidebarProps {
   flashProgress: number;
   romLibBusy: boolean;
   romLibProgress: number;
+  onOpenCmd: () => void;
   onOpenLogs: () => void;
 }
 
@@ -28,6 +29,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   flashProgress,
   romLibBusy,
   romLibProgress,
+  onOpenCmd,
   onOpenLogs,
 }) => {
   const { tr } = useI18n();
@@ -52,12 +54,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: CloudDownload,
       colorClass: "nav-icon--green",
       pill: romLibBusy ? `${romLibProgress}%` : undefined,
-    },
-    {
-      id: "terminal",
-      label: tr("Terminal"),
-      icon: Cpu,
-      colorClass: "nav-icon--indigo",
     },
     {
       id: "scrcpy",
@@ -117,6 +113,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <div className="sidebar-footer">
         <div className="sidebar-divider" style={{ margin: "2px 2px" }} />
+
+        <button
+          type="button"
+          className="sidebar-pill-btn sidebar-pill-btn--full"
+          onClick={onOpenCmd}
+          title="CMD"
+        >
+          <Terminal size={15} strokeWidth={1.85} />
+          <span className="sidebar-pill-label">CMD</span>
+        </button>
 
         <div className="sidebar-bottom-pills">
           <button

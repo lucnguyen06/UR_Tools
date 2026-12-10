@@ -64,12 +64,11 @@ export const TopHardwareBar: React.FC<TopHardwareBarProps> = ({
     devices.find((d) => d.serial === activeSerial) || devices[0] || null;
   const connected = activeDevice !== null;
 
-  const displayName =
-    deviceInfo?.name && deviceInfo.name !== "N/A"
-      ? deviceInfo.name
-      : connected
-      ? tr("Android device")
-      : tr("Device disconnected");
+  const displayName = !connected
+    ? tr("Device disconnected")
+    : deviceInfo?.name && deviceInfo.name !== "N/A"
+    ? deviceInfo.name
+    : tr("Android device");
 
   const codename =
     deviceInfo?.codename && deviceInfo.codename !== "N/A"

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -6,12 +6,14 @@ import {
   Download,
   FileCode2,
   Folder,
+  FolderOpen,
+  RefreshCw,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { bridge } from "../bridge/client";
 import { useI18n } from "../i18n/useI18n";
-import type { DroppedFileInfo } from "../types";
+import type { DroppedFileInfo, RunLogEntry, ToastItem } from "../types";
 
 export interface ConfirmDialogState {
   title: string;
@@ -325,78 +327,293 @@ export const DropActionModal: React.FC<{
 export const LogsModal: React.FC<{
   open: boolean;
   flashLogs: string[];
-  terminalLogs: string[];
+  flashRunning: boolean;
   onCopy: (content: string) => void;
-  onClearFlash: () => void;
-  onClearTerminal: () => void;
-  onExportFlash: () => void;
+  onExportLog: (content: string) => void;
+  onNotify?: (
+    kind: ToastItem["kind"],
+    title: string,
+    message?: string
+  ) => void;
   onClose: () => void;
 }> = ({
   open,
   flashLogs,
-  terminalLogs,
+  flashRunning,
   onCopy,
-  onClearFlash,
-  onClearTerminal,
-  onExportFlash,
+  onExportLog,
+  onNotify,
   onClose,
 }) => {
   const { tr } = useI18n();
-  const [tab, setTab] = useState<"flash" | "terminal">("flash");
+  const [files, setFiles] = useState<RunLogEntry[]>([]);
+  const [activeFilename, setActiveFilename] = useState("");
+  const [logsDir, setLogsDir] = useState("");
+  const [selectedFilename, setSelectedFilename] = useState("");
+  const [content, setContent] = useState("");
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadingContent, setLoadingContent] = useState(false);
+
+  const loadList = useCallback(async (preferred?: string) => {
+    setLoadingList(true);
+    try {
+      const res = await bridge.logsList();
+      if (!res?.ok) return;
+      const list = res.files || [];
+      setFiles(list);
+      setActiveFilename(res.active || "");
+      setLogsDir(res.dir || "");
+      setSelectedFilename((prev) => {
+        const candidate = preferred ?? prev;
+        if (candidate && list.some((item) => item.filename === candidate)) {
+          return candidate;
+        }
+        if (res.active && list.some((item) => item.filename === res.active)) {
+          return res.active;
+        }
+        return list[0]?.filename || "";
+      });
+    } finally {
+      setLoadingList(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) return;
+    loadList();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, loadList, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!selectedFilename) {
+      setContent("");
+      return;
+    }
+    let cancelled = false;
+    setLoadingContent(true);
+    bridge
+      .logsRead(selectedFilename)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.ok) {
+          setContent(res.content || "");
+        } else {
+          setContent("");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingContent(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selectedFilename]);
+
+  useEffect(() => {
+    if (!open || !flashRunning || !activeFilename) return;
+    if (selectedFilename !== activeFilename) return;
+    let cancelled = false;
+    bridge.logsRead(activeFilename).then((res) => {
+      if (!cancelled && res?.ok) {
+        setContent(res.content || "");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, flashRunning, activeFilename, selectedFilename, flashLogs.length]);
 
   if (!open) return null;
 
-  const activeLines = tab === "flash" ? flashLogs : terminalLogs;
+  const isViewingActive = Boolean(
+    activeFilename && selectedFilename === activeFilename
+  );
+  const displayContent =
+    content || (isViewingActive ? flashLogs.join("\n") : "");
+  const displayLines = displayContent ? displayContent.split(/\r?\n/) : [];
+  const hasDeletable = files.some((f) => f.filename !== activeFilename);
+
+  const statusMeta = (status: RunLogEntry["status"]) => {
+    if (status === "ok") return { label: tr("Passed"), cls: "badge-success" };
+    if (status === "fail") return { label: tr("Failed"), cls: "badge-danger" };
+    if (status === "aborted")
+      return { label: tr("Aborted"), cls: "badge-warning" };
+    if (status === "running")
+      return { label: tr("Running"), cls: "badge-info" };
+    return { label: "LOG", cls: "badge-neutral" };
+  };
+
+  const handleDelete = async () => {
+    if (!selectedFilename || isViewingActive) return;
+    const res = await bridge.logsDelete(selectedFilename);
+    if (!res?.ok) {
+      onNotify?.("error", tr("Error"), res?.error);
+      return;
+    }
+    const nextList = res.files || [];
+    setFiles(nextList);
+    setSelectedFilename(nextList[0]?.filename || "");
+    onNotify?.("success", tr("Deleted"), selectedFilename);
+  };
+
+  const handleClearAll = async () => {
+    const res = await bridge.logsClearAll();
+    if (!res?.ok) return;
+    const nextList = res.files || [];
+    setFiles(nextList);
+    setSelectedFilename(nextList[0]?.filename || "");
+    onNotify?.(
+      "success",
+      tr("Deleted"),
+      tr("Cleared {0} log file(s).", res.deleted ?? 0)
+    );
+  };
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card" style={{ maxWidth: 760 }}>
+      <div className="modal-card" style={{ maxWidth: 920 }}>
         <div className="modal-head" style={{ justifyContent: "space-between" }}>
           <div className="row-gap">
             <Folder size={17} strokeWidth={1.8} color="var(--accent)" />
             <span>{tr("Logs")}</span>
+            <span className="badge badge-neutral tabular">{files.length}</span>
           </div>
-          <div className="chip-bar">
+          <div className="row-gap">
             <button
               type="button"
-              className={`btn btn-sm ${tab === "flash" ? "btn-active-toggle" : ""}`}
-              onClick={() => setTab("flash")}
+              className="btn btn-sm"
+              disabled={loadingList}
+              onClick={() => loadList(selectedFilename)}
             >
-              {tr("Flash Log")} ({flashLogs.length})
+              <RefreshCw
+                size={13}
+                className={loadingList ? "spin" : undefined}
+              />
+              <span>{tr("Refresh")}</span>
             </button>
             <button
               type="button"
-              className={`btn btn-sm ${tab === "terminal" ? "btn-active-toggle" : ""}`}
-              onClick={() => setTab("terminal")}
+              className="btn btn-sm"
+              onClick={() => bridge.logsOpenFolder()}
+              title={logsDir || tr("Open Logs Folder")}
             >
-              {tr("Terminal Log")} ({terminalLogs.length})
+              <FolderOpen size={13} />
+              <span>{tr("Open folder")}</span>
             </button>
           </div>
         </div>
+
         <div className="modal-body">
-          <div className="console-box" style={{ height: 340 }}>
-            {activeLines.length === 0 ? (
-              <span style={{ color: "var(--text-muted)" }}>{tr("No log content.")}</span>
-            ) : (
-              activeLines.map((line, i) => <div key={i}>{line || "\u00A0"}</div>)
-            )}
+          {logsDir && (
+            <div
+              className="mono"
+              style={{
+                fontSize: 11,
+                color: "var(--text-muted)",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+              title={logsDir}
+            >
+              {logsDir}
+            </div>
+          )}
+
+          <div className="logs-history-layout">
+            <div className="logs-run-list" aria-label={tr("Saved Runs")}>
+              {files.length === 0 ? (
+                <div
+                  style={{
+                    padding: "24px 12px",
+                    textAlign: "center",
+                    fontSize: 12,
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  {tr(
+                    "No saved run logs yet. Each flash run is automatically saved here."
+                  )}
+                </div>
+              ) : (
+                files.map((entry) => {
+                  const st = statusMeta(entry.status);
+                  const selected = entry.filename === selectedFilename;
+                  return (
+                    <button
+                      key={entry.filename}
+                      type="button"
+                      className={`logs-run-item ${selected ? "selected" : ""}`}
+                      onClick={() => setSelectedFilename(entry.filename)}
+                      title={entry.filename}
+                    >
+                      <div className="logs-run-top">
+                        <span className="logs-run-title mono">
+                          {entry.codename || entry.filename}
+                        </span>
+                        <span className={`badge ${st.cls}`}>{st.label}</span>
+                      </div>
+                      <div className="logs-run-meta mono tabular">
+                        <span>{entry.modified_text}</span>
+                        <span>{entry.size_text}</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="console-box" style={{ height: 370 }}>
+              {!selectedFilename ? (
+                <span style={{ color: "var(--text-muted)" }}>
+                  {tr("Select a run to view its log.")}
+                </span>
+              ) : loadingContent && displayLines.length === 0 ? (
+                <span style={{ color: "var(--text-muted)" }}>...</span>
+              ) : displayLines.length === 0 ? (
+                <span style={{ color: "var(--text-muted)" }}>
+                  {tr("No log content.")}
+                </span>
+              ) : (
+                displayLines.map((line, i) => {
+                  const trimmed = line.trim();
+                  let cls = "";
+                  if (trimmed.startsWith("──") || trimmed.startsWith("===")) {
+                    cls = "log-line-step";
+                  } else if (trimmed.startsWith("✔") || trimmed.startsWith("🔓")) {
+                    cls = "log-line-ok";
+                  } else if (trimmed.startsWith("✖")) {
+                    cls = "log-line-err";
+                  } else if (
+                    trimmed.startsWith("⚠") ||
+                    trimmed.startsWith("⏳") ||
+                    trimmed.startsWith("⏭")
+                  ) {
+                    cls = "log-line-warn";
+                  }
+                  return (
+                    <div key={i} className={cls}>
+                      {line || "\u00A0"}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
+
         <div className="modal-foot" style={{ justifyContent: "space-between" }}>
           <div className="row-gap">
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => onCopy(activeLines.join("\n"))}
+              disabled={!displayContent}
+              onClick={() => onCopy(displayContent)}
             >
               <Copy size={13} />
               <span>{tr("Copy Log")}</span>
@@ -404,17 +621,30 @@ export const LogsModal: React.FC<{
             <button
               type="button"
               className="btn btn-sm"
-              onClick={tab === "flash" ? onClearFlash : onClearTerminal}
+              disabled={!selectedFilename || isViewingActive}
+              onClick={handleDelete}
             >
               <Trash2 size={13} />
-              <span>{tr("Clear Log")}</span>
+              <span>{tr("Delete")}</span>
             </button>
-            {tab === "flash" && (
-              <button type="button" className="btn btn-sm" onClick={onExportFlash}>
-                <Download size={13} />
-                <span>{tr("Export Log")}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!hasDeletable}
+              onClick={handleClearAll}
+            >
+              <Trash2 size={13} />
+              <span>{tr("Clear All")}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!displayContent}
+              onClick={() => onExportLog(displayContent)}
+            >
+              <Download size={13} />
+              <span>{tr("Export Log")}</span>
+            </button>
           </div>
           <button type="button" className="btn btn-primary" onClick={onClose}>
             {tr("Close")}

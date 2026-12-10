@@ -5,13 +5,17 @@ __pycache__/
 .venv/
 venv/
 
-# Thiết lập người dùng, sinh ra lúc chạy
+# Thiết lập người dùng & log sinh ra lúc chạy
 config.json
+logs/
 
 # Đăng nhập Google Drive: token.pickle (plaintext) chứa refresh token thô nên
 # KHÔNG commit. token.enc là bản Fernet đã mã hoá, repo private nên commit được —
 # build.py lấy file này nhúng thẳng vào app.
 token.pickle
+token.json
+client_secret.json
+client_secret*.json
 
 # Frontend dependencies (web/dist được build khi đóng gói)
 web/node_modules/

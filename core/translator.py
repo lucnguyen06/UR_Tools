@@ -1351,6 +1351,26 @@ TRANSLATIONS = {
     "Load a ROM package to preview the execution plan.": {
         "vi": "Chọn gói ROM để xem trước kế hoạch phân vùng sẽ nạp."
     },
+    "Saved Runs": {"vi": "Các lần chạy đã lưu"},
+    "Open Logs Folder": {"vi": "Mở thư mục Log"},
+    "Refresh": {"vi": "Làm mới"},
+    "Delete": {"vi": "Xóa"},
+    "Clear All": {"vi": "Xóa tất cả"},
+    "Passed": {"vi": "Thành công"},
+    "Aborted": {"vi": "Đã hủy"},
+    "No saved run logs yet. Each flash run is automatically saved here.": {
+        "vi": "Chưa có lịch sử log nào. Mỗi lần chạy flash sẽ tự động lưu tại đây."
+    },
+    "Select a run to view its log.": {
+        "vi": "Chọn một lần chạy để xem nhật ký."
+    },
+    "Cannot delete a log while it is actively being written.": {
+        "vi": "Không thể xóa log của phiên đang chạy."
+    },
+    "Deleted": {"vi": "Đã xóa"},
+    "Cleared {0} log file(s).": {"vi": "Đã xóa {0} tệp nhật ký."},
+    "All": {"vi": "Tất cả"},
+    "OS": {"vi": "OS"},
 }
 
 # Ngôn ngữ mặc định khi config chưa có khóa "language".
