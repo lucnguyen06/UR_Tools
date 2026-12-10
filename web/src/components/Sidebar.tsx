@@ -78,7 +78,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <div className="sidebar-brand-text">
             <span className="sidebar-brand-name">UR Tools</span>
-            <span className="sidebar-brand-sub">ColorOS &amp; HyperOS</span>
           </div>
         </div>
 

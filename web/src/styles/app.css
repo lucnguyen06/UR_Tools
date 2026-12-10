@@ -1154,27 +1154,27 @@ textarea {
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.55;
-  color: #d6deeb;
+  color: var(--console-text);
   user-select: text;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .log-line-step {
-  color: #7dd3fc;
+  color: var(--console-step);
   font-weight: 600;
 }
 
 .log-line-ok {
-  color: #4ade80;
+  color: var(--console-ok);
 }
 
 .log-line-err {
-  color: #f87171;
+  color: var(--console-err);
 }
 
 .log-line-warn {
-  color: #fbbf24;
+  color: var(--console-warn);
 }
 
 /* ── Drop Overlay ── */

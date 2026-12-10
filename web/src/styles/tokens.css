@@ -9,6 +9,11 @@
   --bg-raised: #0c0e13;
   --bg-hover: #181c24;
   --bg-console: #000000;
+  --console-text: #d6deeb;
+  --console-step: #7dd3fc;
+  --console-ok: #4ade80;
+  --console-err: #f87171;
+  --console-warn: #fbbf24;
   --bg-pill-active: rgba(37, 99, 235, 0.24);
   --text-pill-active: #6daeff;
 
@@ -64,7 +69,12 @@
   --bg-panel: #ffffff;
   --bg-raised: #f7f9fc;
   --bg-hover: #eef2f8;
-  --bg-console: #0d1117;
+  --bg-console: #f8fafc;
+  --console-text: #1e293b;
+  --console-step: #0369a1;
+  --console-ok: #15803d;
+  --console-err: #c81e1e;
+  --console-warn: #b45309;
   --bg-pill-active: rgba(26, 108, 232, 0.12);
   --text-pill-active: #1a6ce8;
 
