@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import build
 from bridge.api import AppApi, RebootWaiter
+from scripts.upload_telegram import normalize_chat_id, redact_token, upload_artifacts
 from core.adb_fastboot import ADBFastbootManager
 from core.device_monitor import DeviceMonitor
 from core.log_store import (
@@ -1070,6 +1071,141 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertIn("webview.platforms.cocoa", mac_cmd)
                 self.assertIn("WebKit", mac_cmd)
                 self.assertIn("--osx-bundle-identifier", mac_cmd)
+
+    def test_build_command_excludes_allow_runtime_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_web_dist = os.path.join(tmp, "web_dist")
+            os.makedirs(fake_web_dist, exist_ok=True)
+            with patch.object(build, "WEB_DIST", fake_web_dist):
+                cmd = build.build_command()
+
+        excluded: list[str] = []
+        for idx, token in enumerate(cmd):
+            if token == "--exclude-module" and idx + 1 < len(cmd):
+                excluded.append(cmd[idx + 1])
+
+        self.assertNotIn("unittest", excluded)
+
+        probe = (
+            "import json, sys\n"
+            f"blocked = set({excluded!r})\n"
+            "class _Blocker:\n"
+            "    def find_spec(self, fullname, path, target=None):\n"
+            "        top = fullname.split('.')[0]\n"
+            "        if top in blocked:\n"
+            "            raise ModuleNotFoundError(f'No module named {top!r}', name=top)\n"
+            "        return None\n"
+            "sys.meta_path.insert(0, _Blocker())\n"
+            "import googleapiclient.discovery, googleapiclient.http, google_auth_httplib2\n"
+            "import google.auth.transport.requests, google.oauth2.credentials\n"
+            "import py7zr, cryptography.fernet, bridge.api\n"
+            "creds = google.oauth2.credentials.Credentials(token='fake')\n"
+            "svc = googleapiclient.discovery.build('drive', 'v3', credentials=creds, cache_discovery=False)\n"
+            "assert hasattr(svc, 'files')\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_prune_discovery_docs_keeps_only_drive_v3(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            docs_dir = os.path.join(
+                tmp, "URTools", "_internal", "googleapiclient", "discovery_cache", "documents"
+            )
+            os.makedirs(docs_dir, exist_ok=True)
+            for name in ("drive.v3.json", "drive.v2.json", "youtube.v3.json"):
+                with open(os.path.join(docs_dir, name), "w", encoding="utf-8") as fh:
+                    fh.write("{}")
+
+            removed, freed = build.prune_discovery_docs(tmp)
+            self.assertEqual(removed, 2)
+            self.assertGreater(freed, 0)
+            self.assertEqual(os.listdir(docs_dir), ["drive.v3.json"])
+
+
+class TelegramUploadTests(unittest.TestCase):
+    def test_normalize_chat_id_and_redact_token(self) -> None:
+        self.assertEqual(normalize_chat_id("--1003894605344"), "-1003894605344")
+        self.assertEqual(normalize_chat_id(" -1003894605344 "), "-1003894605344")
+        self.assertEqual(normalize_chat_id("@urtools_channel"), "@urtools_channel")
+
+        secret = "123456:ABCDEF_secret"
+        msg = f"Failed POST https://api.telegram.org/bot{secret}/sendDocument"
+        self.assertNotIn(secret, redact_token(msg, secret))
+        self.assertIn("<REDACTED>", redact_token(msg, secret))
+
+    def test_upload_direct_and_split_parts(self) -> None:
+        class _FakeResponse:
+            status_code = 200
+            ok = True
+            text = '{"ok": true}'
+
+            def json(self) -> dict[str, object]:
+                return {"ok": True, "result": {}}
+
+        class _FakeSession:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, object], str | None, bytes | None]] = []
+
+            def post(self, url: str, data=None, files=None, timeout=None):  # type: ignore[no-untyped-def]
+                method = url.rsplit("/", 1)[-1]
+                doc_name = None
+                doc_bytes = None
+                if files and "document" in files:
+                    doc_name, stream = files["document"]
+                    doc_bytes = stream.read()
+                self.calls.append((method, dict(data or {}), doc_name, doc_bytes))
+                return _FakeResponse()
+
+            def close(self) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            small_path = os.path.join(tmp, "a_small.zip")
+            large_path = os.path.join(tmp, "b_large.tar.gz")
+            small_bytes = b"small-archive-payload"
+            large_bytes = os.urandom(250)
+            with open(small_path, "wb") as fh:
+                fh.write(small_bytes)
+            with open(large_path, "wb") as fh:
+                fh.write(large_bytes)
+
+            sess = _FakeSession()
+            uploaded = upload_artifacts(
+                "999:FAKE_TOKEN",
+                "--1003894605344",
+                [large_path, small_path],
+                ref="main",
+                sha="abcdef1234567",
+                run_url="https://github.com/org/repo/actions/runs/1",
+                max_direct_bytes=120,
+                split_part_bytes=100,
+                session=sess,
+            )
+
+            self.assertEqual(
+                uploaded,
+                [
+                    "a_small.zip",
+                    "b_large.tar.gz.001",
+                    "b_large.tar.gz.002",
+                    "b_large.tar.gz.003",
+                ],
+            )
+            self.assertEqual([c[0] for c in sess.calls], ["sendMessage"] + ["sendDocument"] * 4)
+            self.assertEqual(sess.calls[0][1]["chat_id"], "-1003894605344")
+            self.assertEqual(sess.calls[1][3], small_bytes)
+
+            part_calls = sess.calls[2:]
+            self.assertIn("Part 1/3", str(part_calls[0][1]["caption"]))
+            self.assertIn("Part 2/3", str(part_calls[1][1]["caption"]))
+            self.assertIn("Part 3/3", str(part_calls[2][1]["caption"]))
+            reassembled = b"".join(c[3] or b"" for c in part_calls)
+            self.assertEqual(reassembled, large_bytes)
 
 
 if __name__ == "__main__":

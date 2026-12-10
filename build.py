@@ -200,11 +200,11 @@ def build_command(onefile=False, token_path="", dist_dir=DIST_DIR):
     for h in hidden:
         cmd += ["--hidden-import", h]
 
+    # Keep "unittest": pyparsing.testing (imported by httplib2/googleapiclient) requires it at runtime.
     excludes = [
         "PyQt6",
         "qfluentwidgets",
         "tkinter",
-        "unittest",
         "pydoc",
         "doctest",
         "lib2to3",
@@ -311,6 +311,32 @@ def _copy_extras_to(output_dir):
             print(f"🗜  Copied {name} -> {output_dir}")
 
 
+def prune_discovery_docs(dist_dir=DIST_DIR, keep=("drive.v3.json",)):
+    """Xóa các Google API discovery JSON không dùng, chỉ giữ lại drive.v3.json."""
+    if not dist_dir or not os.path.isdir(dist_dir):
+        return 0, 0
+    keep_set = set(keep)
+    suffix = os.path.join("googleapiclient", "discovery_cache", "documents")
+    removed = 0
+    freed = 0
+    for root, _dirs, files in os.walk(dist_dir, followlinks=False):
+        norm_root = os.path.normpath(root)
+        if not (norm_root == suffix or norm_root.endswith(os.sep + suffix)):
+            continue
+        for name in files:
+            if name.endswith(".json") and name not in keep_set:
+                path = os.path.join(root, name)
+                try:
+                    freed += os.path.getsize(path)
+                    os.remove(path)
+                    removed += 1
+                except OSError:
+                    pass
+    if removed:
+        print(f"🧹  Pruned {removed} unused discovery docs ({freed / (1024 * 1024):.1f} MB)")
+    return removed, freed
+
+
 def copy_extras(dist_dir=DIST_DIR):
     """Copy các file cần thiết vào thư mục dist (và .app/Contents/MacOS nếu có)."""
     targets = []
@@ -383,6 +409,7 @@ def main():
         sys.exit(rc)
 
     print("\n✔  Build thành công!")
+    prune_discovery_docs(dist_dir)
     mac_bundle = os.path.join(dist_dir, f"{APP_NAME}.app")
     if not onefile or (os_name == "macos" and os.path.isdir(mac_bundle)):
         copy_extras(dist_dir)
