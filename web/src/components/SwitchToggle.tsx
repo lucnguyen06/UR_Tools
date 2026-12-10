@@ -6,6 +6,7 @@ interface SwitchToggleProps {
   checked: boolean;
   disabled?: boolean;
   dangerWhenOn?: boolean;
+  compact?: boolean;
   onChange: (next: boolean) => void;
 }
 
@@ -15,6 +16,7 @@ export const SwitchToggle: React.FC<SwitchToggleProps> = ({
   checked,
   disabled = false,
   dangerWhenOn = false,
+  compact = false,
   onChange,
 }) => {
   const handleToggle = () => {
@@ -29,13 +31,13 @@ export const SwitchToggle: React.FC<SwitchToggleProps> = ({
       disabled={disabled}
       title={hint || label}
       onClick={handleToggle}
-      className={`switch-row ${disabled ? "disabled" : ""} ${
-        dangerWhenOn && checked ? "danger-on" : ""
-      }`}
+      className={`switch-row ${compact ? "switch-row--compact" : ""} ${
+        disabled ? "disabled" : ""
+      } ${dangerWhenOn && checked ? "danger-on" : ""}`}
     >
       <span className="switch-text" style={{ textAlign: "left" }}>
         <span className="switch-label">{label}</span>
-        {hint && <span className="switch-hint">{hint}</span>}
+        {hint && !compact && <span className="switch-hint">{hint}</span>}
       </span>
       <span className={`switch-track ${checked ? "checked" : ""}`} aria-hidden="true">
         <span className="switch-thumb" />

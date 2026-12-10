@@ -1320,6 +1320,37 @@ TRANSLATIONS = {
     "Flash Log": {"vi": "Nhật ký Flash"},
     "Terminal Log": {"vi": "Nhật ký Terminal"},
     "Close": {"vi": "Đóng"},
+    "ADB missing": {"vi": "Thiếu ADB"},
+    "Clean Flash (Format Data)": {"vi": "Clean Flash (Xóa sạch dữ liệu)"},
+    "Keep Data": {"vi": "Giữ dữ liệu"},
+    "Runs fastboot -w to wipe userdata and metadata cleanly.": {
+        "vi": "Xóa sạch userdata và metadata theo chuẩn Clean Flash."
+    },
+    "Preserves existing user data (dirty flash / OTA update).": {
+        "vi": "Giữ lại dữ liệu người dùng hiện có (nâng cấp / dirty flash)."
+    },
+    "After flashing completes": {"vi": "Sau khi flash xong"},
+    "Action after all partitions succeed": {
+        "vi": "Hành động sau khi nạp xong tất cả phân vùng"
+    },
+    "Auto Reboot to System": {"vi": "Tự khởi động vào hệ thống"},
+    "Stay in Fastboot": {"vi": "Giữ ở chế độ Fastboot"},
+    "Skip Firmware Flash": {"vi": "Bỏ qua nạp Firmware"},
+    "Flash only system images, keeping current firmware & baseband.": {
+        "vi": "Chỉ nạp ảnh system, giữ nguyên firmware & baseband hiện tại."
+    },
+    "Execution Plan": {"vi": "Kế hoạch thực thi"},
+    "Execution Logs": {"vi": "Nhật ký thực thi"},
+    "Firmware flashes to both slots A & B": {
+        "vi": "Firmware sẽ nạp vào cả 2 slot A & B"
+    },
+    "OPLUS FastbootD + Bootloader sequence": {
+        "vi": "Chuỗi nạp OPLUS FastbootD + Bootloader"
+    },
+    "Finish": {"vi": "Hoàn tất"},
+    "Load a ROM package to preview the execution plan.": {
+        "vi": "Chọn gói ROM để xem trước kế hoạch phân vùng sẽ nạp."
+    },
 }
 
 # Ngôn ngữ mặc định khi config chưa có khóa "language".

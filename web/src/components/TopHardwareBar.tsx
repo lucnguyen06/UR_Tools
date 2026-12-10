@@ -113,7 +113,7 @@ export const TopHardwareBar: React.FC<TopHardwareBarProps> = ({
             title={tr("ADB/Fastboot not configured. Go to Settings to setup.")}
           >
             <AlertTriangle size={12} strokeWidth={2} />
-            <span>{tr("ADB / Fastboot missing")}</span>
+            <span>{tr("ADB missing")}</span>
           </button>
         )}
 
@@ -184,6 +184,8 @@ export const TopHardwareBar: React.FC<TopHardwareBarProps> = ({
           )}
         </div>
       </div>
+
+      <div className="topbar-divider" aria-hidden="true" />
 
       <div className="reboot-cluster">
         {rebootTargets.map(({ key, label, icon: Icon }) => (
