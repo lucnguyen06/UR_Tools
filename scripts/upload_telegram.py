@@ -254,7 +254,7 @@ def upload_artifacts(
                         files={"document": (name, fh)},
                     )
                 uploaded.append(name)
-                print(f"✔ Uploaded {name} ({human_size(size)})")
+                print(f"[OK] Uploaded {name} ({human_size(size)})")
             else:
                 with tempfile.TemporaryDirectory() as tmp_dir:
                     parts = split_file_parts(path, tmp_dir, split_part_bytes)
@@ -272,7 +272,7 @@ def upload_artifacts(
                                 files={"document": (part_name, fh)},
                             )
                         uploaded.append(part_name)
-                        print(f"✔ Uploaded {part_name} (Part {idx}/{total}, {human_size(part_size)})")
+                        print(f"[OK] Uploaded {part_name} (Part {idx}/{total}, {human_size(part_size)})")
     finally:
         if own_session and hasattr(sess, "close"):
             sess.close()
@@ -322,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             release_url=args.release_url,
         )
     except Exception as exc:
-        print(f"✖ {redact_token(str(exc), token)}", file=sys.stderr)
+        print(f"[ERROR] {redact_token(str(exc), token)}", file=sys.stderr)
         return 1
     return 0
 

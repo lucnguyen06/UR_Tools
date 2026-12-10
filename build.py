@@ -333,7 +333,7 @@ def prune_discovery_docs(dist_dir=DIST_DIR, keep=("drive.v3.json",)):
                 except OSError:
                     pass
     if removed:
-        print(f"🧹  Pruned {removed} unused discovery docs ({freed / (1024 * 1024):.1f} MB)")
+        print(f"[clean] Pruned {removed} unused discovery docs ({freed / (1024 * 1024):.1f} MB)")
     return removed, freed
 
 
