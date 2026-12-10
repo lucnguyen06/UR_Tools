@@ -136,6 +136,9 @@ def build_command(onefile=False, token_path="", dist_dir=DIST_DIR):
     elif os_name == "linux" and os.path.isdir(HOOKS_DIR):
         cmd += ["--additional-hooks-dir", HOOKS_DIR]
 
+    if os_name == "linux":
+        cmd.append("--strip")
+
     # ── Web UI offline bundle ──
     if os.path.isdir(WEB_DIST):
         cmd += ["--add-data", f"{WEB_DIST}{sep}web/dist"]
@@ -337,6 +340,46 @@ def prune_discovery_docs(dist_dir=DIST_DIR, keep=("drive.v3.json",)):
     return removed, freed
 
 
+def prune_linux_icons(dist_dir=DIST_DIR):
+    """Xóa bộ icon/cursor desktop Ubuntu dư thừa mà PyInstaller GTK hook kéo vào."""
+    if not dist_dir or not os.path.isdir(dist_dir):
+        return 0, 0
+    suffix = os.path.join("share", "icons")
+    drop_themes = (
+        "Humanity",
+        "Humanity-Dark",
+        "ubuntu-mono-light",
+        "ubuntu-mono-dark",
+        "LoginIcons",
+        "HighContrast",
+    )
+    removed = 0
+    freed = 0
+    for root, dirs, _files in os.walk(dist_dir, followlinks=False):
+        norm_root = os.path.normpath(root)
+        if not (norm_root == suffix or norm_root.endswith(os.sep + suffix)):
+            continue
+        targets = [os.path.join(root, name) for name in drop_themes]
+        targets.append(os.path.join(root, "Adwaita", "cursors"))
+        for target in targets:
+            if not os.path.isdir(target) or os.path.islink(target):
+                continue
+            for tr_root, _tr_dirs, tr_files in os.walk(target, followlinks=False):
+                for fname in tr_files:
+                    fpath = os.path.join(tr_root, fname)
+                    try:
+                        if not os.path.islink(fpath):
+                            freed += os.path.getsize(fpath)
+                        removed += 1
+                    except OSError:
+                        pass
+            shutil.rmtree(target, ignore_errors=True)
+        dirs[:] = [d for d in dirs if d not in drop_themes]
+    if removed:
+        print(f"[clean] Pruned {removed} unused Linux icon files ({freed / (1024 * 1024):.1f} MB)")
+    return removed, freed
+
+
 def copy_extras(dist_dir=DIST_DIR):
     """Copy các file cần thiết vào thư mục dist (và .app/Contents/MacOS nếu có)."""
     targets = []
@@ -410,6 +453,8 @@ def main():
 
     print("\n✔  Build thành công!")
     prune_discovery_docs(dist_dir)
+    if os_name == "linux":
+        prune_linux_icons(dist_dir)
     mac_bundle = os.path.join(dist_dir, f"{APP_NAME}.app")
     if not onefile or (os_name == "macos" and os.path.isdir(mac_bundle)):
         copy_extras(dist_dir)

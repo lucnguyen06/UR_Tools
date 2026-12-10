@@ -71,7 +71,8 @@ jobs:
             gcc \
             gir1.2-gtk-3.0 \
             gir1.2-webkit2-4.1 \
-            libwebkit2gtk-4.1-dev
+            libwebkit2gtk-4.1-dev \
+            xz-utils
 
       - name: Install Python dependencies
         run: |
@@ -124,10 +125,10 @@ jobs:
         run: |
           mkdir -p release-assets
           if [ -d "dist/URTools" ]; then
-            tar -czf release-assets/URTools-linux-x64.tar.gz -C dist URTools
+            XZ_OPT="-6 -T0" tar -cJf release-assets/URTools-linux-x64.tar.xz -C dist URTools
           elif [ -f "dist/URTools" ]; then
             chmod +x dist/URTools
-            tar -czf release-assets/URTools-linux-x64.tar.gz -C dist URTools
+            XZ_OPT="-6 -T0" tar -cJf release-assets/URTools-linux-x64.tar.xz -C dist URTools
           else
             echo "Build output not found in dist/" >&2
             exit 1

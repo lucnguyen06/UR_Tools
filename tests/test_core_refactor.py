@@ -1059,18 +1059,21 @@ class BuildScriptTests(unittest.TestCase):
                 self.assertIn("webview.platforms.edgechromium", win_cmd)
                 self.assertNotIn("gi", win_cmd)
                 self.assertNotIn("objc", win_cmd)
+                self.assertNotIn("--strip", win_cmd)
 
                 with patch.object(build, "get_os", return_value="linux"):
                     lin_cmd = build.build_command()
                 self.assertIn("webview.platforms.gtk", lin_cmd)
                 self.assertIn("gi.repository.WebKit2", lin_cmd)
                 self.assertIn("--additional-hooks-dir", lin_cmd)
+                self.assertIn("--strip", lin_cmd)
 
                 with patch.object(build, "get_os", return_value="macos"):
                     mac_cmd = build.build_command()
                 self.assertIn("webview.platforms.cocoa", mac_cmd)
                 self.assertIn("WebKit", mac_cmd)
                 self.assertIn("--osx-bundle-identifier", mac_cmd)
+                self.assertNotIn("--strip", mac_cmd)
 
     def test_build_command_excludes_allow_runtime_imports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1125,6 +1128,32 @@ class BuildScriptTests(unittest.TestCase):
             self.assertEqual(removed, 2)
             self.assertGreater(freed, 0)
             self.assertEqual(os.listdir(docs_dir), ["drive.v3.json"])
+
+    def test_prune_linux_icons_removes_ubuntu_themes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            icons_root = os.path.join(tmp, "URTools", "_internal", "share", "icons")
+            keep_adwaita = os.path.join(icons_root, "Adwaita", "16x16")
+            keep_hicolor = os.path.join(icons_root, "hicolor")
+            drop_humanity = os.path.join(icons_root, "Humanity", "actions")
+            drop_cursors = os.path.join(icons_root, "Adwaita", "cursors")
+            for p in (keep_adwaita, keep_hicolor, drop_humanity, drop_cursors):
+                os.makedirs(p, exist_ok=True)
+            with open(os.path.join(keep_adwaita, "icon.png"), "wb") as fh:
+                fh.write(b"png")
+            with open(os.path.join(keep_hicolor, "index.theme"), "w", encoding="utf-8") as fh:
+                fh.write("[Icon Theme]")
+            with open(os.path.join(drop_humanity, "a.svg"), "w", encoding="utf-8") as fh:
+                fh.write("<svg/>")
+            with open(os.path.join(drop_cursors, "wait"), "wb") as fh:
+                fh.write(b"xcursor" * 10)
+
+            removed, freed = build.prune_linux_icons(tmp)
+            self.assertEqual(removed, 2)
+            self.assertGreater(freed, 0)
+            self.assertFalse(os.path.exists(os.path.join(icons_root, "Humanity")))
+            self.assertFalse(os.path.exists(drop_cursors))
+            self.assertTrue(os.path.isfile(os.path.join(keep_adwaita, "icon.png")))
+            self.assertTrue(os.path.isfile(os.path.join(keep_hicolor, "index.theme")))
 
 
 class TelegramUploadTests(unittest.TestCase):

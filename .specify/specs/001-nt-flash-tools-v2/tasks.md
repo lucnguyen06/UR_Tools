@@ -45,3 +45,4 @@
 - [x] Stub `ADBFastbootManager` in `test_bridge_state_and_language_sync` so unit tests never spawn orphan `adb.exe`, and stop lingering `adb.exe` before replacing `platform-tools` in `.github/workflows/build.yml`
 - [x] Stop excluding `unittest` in `build.py` (required at runtime by `pyparsing.testing` via `httplib2`/`googleapiclient`) and add exclude-compatibility regression test in `tests/test_core_refactor.py`
 - [x] Prune unused `googleapiclient` discovery cache JSONs in `build.py` (keep `drive.v3.json`), add `scripts/upload_telegram.py` with auto-split for >49 MiB archives + tests, and add `notify_telegram` job to `.github/workflows/build.yml`
+- [x] Enable Linux `--strip`, prune unused Ubuntu icon/cursor themes in `build.py`, and package Linux release as `.tar.xz` in `.github/workflows/build.yml` so Telegram receives a single unsplit Linux archive
