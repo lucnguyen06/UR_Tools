@@ -109,6 +109,34 @@ class EventsTests(unittest.TestCase):
         self.assertEqual(finished_calls, [True])
         self.assertFalse(w.isRunning())
 
+    def test_worker_thread_wait_concurrent_with_start(self) -> None:
+        class _QuickWorker(WorkerThread):
+            def run(self) -> None:
+                pass
+
+        errors: list[Exception] = []
+        for _ in range(100):
+            w = _QuickWorker()
+            stop = threading.Event()
+
+            def waiter() -> None:
+                while not stop.is_set():
+                    try:
+                        w.wait(1000)
+                    except Exception as exc:
+                        errors.append(exc)
+                        return
+
+            t = threading.Thread(target=waiter)
+            t.start()
+            w.start()
+            stop.set()
+            t.join(timeout=2.0)
+            self.assertTrue(w.wait(1000))
+            if errors:
+                break
+        self.assertEqual(errors, [])
+
 
 class RomPlannerTests(unittest.TestCase):
     def _make_sample_rom(self, root: str, brand: str = "xiaomi") -> str:

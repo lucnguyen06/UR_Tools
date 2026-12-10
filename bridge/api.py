@@ -212,6 +212,7 @@ class AppApi:
         self._emit_lock = threading.Lock()
         self._buf_lock = threading.Lock()
         self._cleanup_lock = threading.Lock()
+        self._info_lock = threading.Lock()
 
         # Device state
         self._devices: list[dict[str, Any]] = []
@@ -585,8 +586,9 @@ class AppApi:
         if not devices:
             self._active_serial = None
             self._device_info = None
-            self._last_ui_key = None
-            self._info_refresh_ts = 0.0
+            with self._info_lock:
+                self._last_ui_key = None
+                self._info_refresh_ts = 0.0
             self._emit("devices:updated", {"devices": [], "active_serial": None, "device_info": None})
             return
 
@@ -603,15 +605,16 @@ class AppApi:
 
     def _maybe_fetch_device_info(self, device: dict[str, Any], force: bool = False) -> None:
         ui_key = (device["serial"], device["mode"], device["state"])
-        now = time.monotonic()
-        stale = (now - self._info_refresh_ts) >= self.INFO_REFRESH_INTERVAL
-        if force or ui_key != self._last_ui_key or stale:
-            self._last_ui_key = ui_key
-            self._info_refresh_ts = now
-            worker = DeviceInfoWorker(self.manager, device)
-            worker.info_signal.connect(self._on_device_info)
-            self._info_worker = worker
-            worker.start()
+        with self._info_lock:
+            now = time.monotonic()
+            stale = (now - self._info_refresh_ts) >= self.INFO_REFRESH_INTERVAL
+            if force or ui_key != self._last_ui_key or stale:
+                self._last_ui_key = ui_key
+                self._info_refresh_ts = now
+                worker = DeviceInfoWorker(self.manager, device)
+                worker.info_signal.connect(self._on_device_info)
+                worker.start()
+                self._info_worker = worker
 
     def _on_device_info(self, device: dict[str, Any], info: dict[str, Any]) -> None:
         if device.get("serial") != self._active_serial:
@@ -639,7 +642,8 @@ class AppApi:
         if not match:
             return {"ok": False}
         self._active_serial = serial
-        self._last_ui_key = None
+        with self._info_lock:
+            self._last_ui_key = None
         self._device_info = None
         self._emit(
             "devices:updated",

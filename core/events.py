@@ -80,13 +80,18 @@ class WorkerThread:
         with self._state_lock:
             if self._thread is not None and self._thread.is_alive():
                 return
-            self._running = True
-            self._thread = threading.Thread(
+            t = threading.Thread(
                 target=self._entry,
                 name=f"ntflash-{type(self).__name__}",
                 daemon=True,
             )
-            self._thread.start()
+            self._running = True
+            try:
+                t.start()
+            except Exception:
+                self._running = False
+                raise
+            self._thread = t
 
     def _entry(self) -> None:
         try:
@@ -102,7 +107,8 @@ class WorkerThread:
             return bool(self._running or (t is not None and t.is_alive()))
 
     def wait(self, msecs: int | None = None) -> bool:
-        t = self._thread
+        with self._state_lock:
+            t = self._thread
         if t is None:
             return True
         if threading.current_thread() is t:

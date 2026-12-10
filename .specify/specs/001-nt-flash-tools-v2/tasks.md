@@ -41,3 +41,4 @@
 - [x] Update ROM_FOLDER_ID in bridge/api.py to 1hxTHOs5ua7Q5uWs236hGW_6X7jxaifKq and verify Drive access with new token.enc
 - [x] Upgrade recursive OS-subfolder Drive search, OS version extraction & sorting (`core/gdrive.py`), query OS filters (`bridge/api.py`), and `OS` column + quick filter pills in `RomLibraryPage.tsx` with tests in `tests/test_core_refactor.py`
 - [x] Make `build.py` cross-platform (Windows, Linux GTK WebKit2 hook, macOS Cocoa `.app` bundle extras), fix headless terminal test in `tests/test_core_refactor.py`, and add `.github/workflows/build.yml` for multi-OS CI & release builds
+- [x] Fix `WorkerThread.start()`/`wait()` thread-publication race in `core/events.py` and synchronize `_maybe_fetch_device_info` in `bridge/api.py` with regression test in `tests/test_core_refactor.py`
