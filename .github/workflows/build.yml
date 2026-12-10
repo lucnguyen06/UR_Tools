@@ -1,0 +1,172 @@
+name: Build UR Tools (Windows, Linux, macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      onefile:
+        description: Build single-file executable instead of portable folder (--onefile)
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os_key }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            os_key: windows
+            artifact_name: URTools-windows-x64
+            pt_url: https://dl.google.com/android/repository/platform-tools-latest-windows.zip
+          - runner: ubuntu-24.04
+            os_key: linux
+            artifact_name: URTools-linux-x64
+            pt_url: https://dl.google.com/android/repository/platform-tools-latest-linux.zip
+          - runner: macos-latest
+            os_key: macos
+            artifact_name: URTools-macos-arm64
+            pt_url: https://dl.google.com/android/repository/platform-tools-latest-darwin.zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Web UI
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux GTK and WebKit2 dependencies
+        if: matrix.os_key == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgirepository1.0-dev \
+            libcairo2-dev \
+            pkg-config \
+            python3-dev \
+            gcc \
+            gir1.2-gtk-3.0 \
+            gir1.2-webkit2-4.1 \
+            libwebkit2gtk-4.1-dev
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install PyWebView GTK backend (Linux)
+        if: matrix.os_key == 'linux'
+        shell: bash
+        run: pip install "pywebview[gtk]"
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Download Google Platform Tools
+        env:
+          PT_URL: ${{ matrix.pt_url }}
+        run: |
+          python -c "import os, shutil, urllib.request, zipfile; shutil.rmtree('platform-tools', ignore_errors=True); req = urllib.request.Request(os.environ['PT_URL'], headers={'User-Agent': 'URTools-CI'}); open('pt.zip', 'wb').write(urllib.request.urlopen(req, timeout=120).read()); zf = zipfile.ZipFile('pt.zip'); zf.extractall('.'); zf.close(); os.remove('pt.zip')"
+
+      - name: Restore optional GDRIVE_TOKEN_B64 secret
+        env:
+          GDRIVE_TOKEN_B64: ${{ secrets.GDRIVE_TOKEN_B64 }}
+        run: |
+          python -c "import base64, os; val = (os.environ.get('GDRIVE_TOKEN_B64') or '').strip(); open('token.enc', 'wb').write(base64.b64decode(val)) if val else print('Using repository token.enc')"
+
+      - name: Build UR Tools with PyInstaller
+        env:
+          BUILD_ONEFILE: ${{ inputs.onefile }}
+        run: |
+          python -X utf8 -c "import os, sys, build; sys.argv = ['build.py', '--clean'] + (['--onefile'] if os.environ.get('BUILD_ONEFILE') == 'true' else []); build.main()"
+
+      - name: Package Windows archive
+        if: matrix.os_key == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          if (Test-Path "dist/URTools") {
+            Compress-Archive -Path "dist/URTools" -DestinationPath "release-assets/URTools-windows-x64.zip" -Force
+          } elseif (Test-Path "dist/URTools.exe") {
+            Compress-Archive -Path "dist/URTools.exe" -DestinationPath "release-assets/URTools-windows-x64.zip" -Force
+          } else {
+            Write-Error "Build output not found in dist/"
+            exit 1
+          }
+
+      - name: Package Linux archive
+        if: matrix.os_key == 'linux'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          if [ -d "dist/URTools" ]; then
+            tar -czf release-assets/URTools-linux-x64.tar.gz -C dist URTools
+          elif [ -f "dist/URTools" ]; then
+            chmod +x dist/URTools
+            tar -czf release-assets/URTools-linux-x64.tar.gz -C dist URTools
+          else
+            echo "Build output not found in dist/" >&2
+            exit 1
+          fi
+
+      - name: Package macOS app archive
+        if: matrix.os_key == 'macos'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          if [ -d "dist/URTools.app" ]; then
+            ditto -c -k --sequesterRsrc --keepParent dist/URTools.app release-assets/URTools-macos-arm64.zip
+          elif [ -d "dist/URTools" ]; then
+            ditto -c -k --sequesterRsrc --keepParent dist/URTools release-assets/URTools-macos-arm64.zip
+          else
+            echo "Build output not found in dist/" >&2
+            exit 1
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: release-assets/*
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

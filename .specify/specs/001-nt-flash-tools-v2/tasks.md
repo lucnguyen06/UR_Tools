@@ -40,3 +40,4 @@
 - [x] Separate `client_secret.json` from `config.json`, protect secret JSONs in `.gitignore`, add OAuth 2.0 PKCE loopback `core.tokenstore login` flow + unit tests, and run interactive browser sign-in to update `token.enc`
 - [x] Update ROM_FOLDER_ID in bridge/api.py to 1hxTHOs5ua7Q5uWs236hGW_6X7jxaifKq and verify Drive access with new token.enc
 - [x] Upgrade recursive OS-subfolder Drive search, OS version extraction & sorting (`core/gdrive.py`), query OS filters (`bridge/api.py`), and `OS` column + quick filter pills in `RomLibraryPage.tsx` with tests in `tests/test_core_refactor.py`
+- [x] Make `build.py` cross-platform (Windows, Linux GTK WebKit2 hook, macOS Cocoa `.app` bundle extras), fix headless terminal test in `tests/test_core_refactor.py`, and add `.github/workflows/build.yml` for multi-OS CI & release builds

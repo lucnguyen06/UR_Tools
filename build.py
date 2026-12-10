@@ -17,6 +17,7 @@ Cách dùng:
     project → tự mã hoá ``token.pickle``.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -34,6 +35,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST_DIR = os.path.join(ROOT, "dist")
 BUILD_DIR = os.path.join(ROOT, "build")
 WEB_DIST = os.path.join(ROOT, "web", "dist")
+
+HOOKS_DIR = os.path.join(ROOT, "hooks")
 
 TOKEN_NAME = "token.enc"
 TOKEN_PLAIN = "token.pickle"
@@ -99,7 +102,7 @@ def prepare_token(explicit=""):
     return src
 
 
-def build_command(onefile=False, token_path=""):
+def build_command(onefile=False, token_path="", dist_dir=DIST_DIR):
     """Tạo câu lệnh PyInstaller."""
     os_name = get_os()
     sep = ";" if os_name == "windows" else ":"
@@ -111,7 +114,7 @@ def build_command(onefile=False, token_path=""):
         "--name",
         APP_NAME,
         "--distpath",
-        DIST_DIR,
+        dist_dir,
         "--workpath",
         BUILD_DIR,
     ]
@@ -127,6 +130,11 @@ def build_command(onefile=False, token_path=""):
         cmd += ["--icon", os.path.join(ROOT, ICON_WIN)]
     elif os_name == "macos" and ICON_MAC and os.path.isfile(os.path.join(ROOT, ICON_MAC)):
         cmd += ["--icon", os.path.join(ROOT, ICON_MAC)]
+
+    if os_name == "macos":
+        cmd += ["--osx-bundle-identifier", "com.urtools.app"]
+    elif os_name == "linux" and os.path.isdir(HOOKS_DIR):
+        cmd += ["--additional-hooks-dir", HOOKS_DIR]
 
     # ── Web UI offline bundle ──
     if os.path.isdir(WEB_DIST):
@@ -147,21 +155,8 @@ def build_command(onefile=False, token_path=""):
 
     hidden = [
         "webview",
-        "webview.platforms.winforms",
-        "webview.platforms.edgechromium",
         "bottle",
         "proxy_tools",
-        "clr",
-        "clr_loader",
-        "pythonnet",
-        "edlclient",
-        "edlclient.Library.sahara",
-        "edlclient.Library.firehose",
-        "edlclient.Library.Connection.usblib",
-        "usb",
-        "usb.core",
-        "usb.backend",
-        "serial",
         "googleapiclient",
         "googleapiclient.discovery",
         "googleapiclient.http",
@@ -173,6 +168,35 @@ def build_command(onefile=False, token_path=""):
         "cryptography",
         "cryptography.fernet",
     ]
+    if os_name == "windows":
+        hidden += [
+            "webview.platforms.winforms",
+            "webview.platforms.edgechromium",
+            "clr",
+            "clr_loader",
+            "pythonnet",
+        ]
+    elif os_name == "macos":
+        hidden += [
+            "webview.platforms.cocoa",
+            "objc",
+            "AppKit",
+            "Foundation",
+            "WebKit",
+            "Quartz",
+            "UniformTypeIdentifiers",
+        ]
+    elif os_name == "linux":
+        hidden += [
+            "webview.platforms.gtk",
+            "gi",
+            "gi.repository.Gtk",
+            "gi.repository.Gdk",
+            "gi.repository.Gio",
+            "gi.repository.GLib",
+            "gi.repository.Soup",
+            "gi.repository.WebKit2",
+        ]
     for h in hidden:
         cmd += ["--hidden-import", h]
 
@@ -196,9 +220,23 @@ def build_command(onefile=False, token_path=""):
     return cmd
 
 
-def clean():
-    """Xóa thư mục build/dist cũ."""
-    for d in (BUILD_DIR, DIST_DIR):
+def clean(dist_dir=DIST_DIR):
+    """Xóa thư mục build/dist cũ (kiểm tra file .exe có đang bị khóa trước)."""
+    if get_os() == "windows":
+        exe_candidates = (
+            os.path.join(dist_dir, APP_NAME, f"{APP_NAME}.exe"),
+            os.path.join(dist_dir, f"{APP_NAME}.exe"),
+        )
+        for exe in exe_candidates:
+            if os.path.isfile(exe):
+                try:
+                    with open(exe, "r+b"):
+                        pass
+                except PermissionError:
+                    print("✖  URTools.exe đang chạy — hãy đóng ứng dụng rồi chạy lại build.py --clean.")
+                    sys.exit(1)
+
+    for d in (BUILD_DIR, dist_dir):
         if os.path.exists(d):
             print(f"🗑  Xóa {d}")
             shutil.rmtree(d)
@@ -207,28 +245,61 @@ def clean():
         os.remove(spec)
 
 
-def copy_extras():
-    """Copy các file cần thiết vào thư mục dist sau khi build."""
-    output_dir = os.path.join(DIST_DIR, APP_NAME)
-    if not os.path.isdir(output_dir):
-        output_dir = DIST_DIR
+def _ensure_unix_pt_executable(pt_dir):
+    """Đảm bảo adb/fastboot và các binary trong platform-tools có quyền chạy trên Linux/macOS."""
+    if get_os() == "windows" or not os.path.isdir(pt_dir):
+        return
+    names = (
+        "adb",
+        "fastboot",
+        "mke2fs",
+        "make_f2fs",
+        "make_f2fs_casefold",
+        "e2fsdroid",
+        "etc1tool",
+        "hprof-conv",
+        "sqlite3",
+    )
+    for name in names:
+        path = os.path.join(pt_dir, name)
+        if os.path.isfile(path):
+            try:
+                mode = os.stat(path).st_mode
+                os.chmod(path, mode | 0o755)
+            except OSError:
+                pass
 
+
+def _copy_extras_to(output_dir):
+    """Copy config, platform-tools và tiện ích phụ vào một thư mục đích."""
     config_src = os.path.join(ROOT, "config.json")
     if os.path.isfile(config_src):
-        shutil.copy2(config_src, os.path.join(output_dir, "config.json"))
-        print("📄  Copied config.json")
+        try:
+            with open(config_src, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+        except Exception:
+            cfg = {}
+        if isinstance(cfg, dict):
+            portable_cfg = {
+                k: v for k, v in cfg.items() if k not in ("platform_tools_path", "gdrive_dest")
+            }
+            if portable_cfg:
+                with open(os.path.join(output_dir, "config.json"), "w", encoding="utf-8") as f:
+                    json.dump(portable_cfg, f, indent=4, ensure_ascii=False)
+                print(f"📄  Copied portable config.json -> {output_dir}")
 
     pt_src = os.path.join(ROOT, "platform-tools")
     pt_dst = os.path.join(output_dir, "platform-tools")
     if os.path.isdir(pt_src) and not os.path.isdir(pt_dst):
         shutil.copytree(pt_src, pt_dst)
-        print("📁  Copied platform-tools/")
+        _ensure_unix_pt_executable(pt_dst)
+        print(f"📁  Copied platform-tools/ -> {output_dir}")
 
     sc_src = os.path.join(ROOT, "scrcpy")
     sc_dst = os.path.join(output_dir, "scrcpy")
     if os.path.isdir(sc_src) and not os.path.isdir(sc_dst):
         shutil.copytree(sc_src, sc_dst)
-        print("📁  Copied scrcpy/")
+        print(f"📁  Copied scrcpy/ -> {output_dir}")
 
     for name in ("7z.exe", "7za.exe"):
         exe_src = os.path.join(ROOT, name)
@@ -237,7 +308,26 @@ def copy_extras():
             dll_src = os.path.join(ROOT, "7z.dll")
             if os.path.isfile(dll_src):
                 shutil.copy2(dll_src, os.path.join(output_dir, "7z.dll"))
-            print(f"🗜  Copied {name}")
+            print(f"🗜  Copied {name} -> {output_dir}")
+
+
+def copy_extras(dist_dir=DIST_DIR):
+    """Copy các file cần thiết vào thư mục dist (và .app/Contents/MacOS nếu có)."""
+    targets = []
+    onedir = os.path.join(dist_dir, APP_NAME)
+    if os.path.isdir(onedir):
+        targets.append(onedir)
+
+    if get_os() == "macos":
+        mac_bin_dir = os.path.join(dist_dir, f"{APP_NAME}.app", "Contents", "MacOS")
+        if os.path.isdir(mac_bin_dir):
+            targets.append(mac_bin_dir)
+
+    if not targets:
+        targets.append(dist_dir)
+
+    for target in targets:
+        _copy_extras_to(target)
 
 
 def main():
@@ -246,11 +336,22 @@ def main():
     do_clean = "--clean" in args
 
     token_arg = ""
+    dist_arg = ""
     for i, arg in enumerate(args):
         if arg == "--token" and i + 1 < len(args):
             token_arg = args[i + 1]
         elif arg.startswith("--token="):
             token_arg = arg.split("=", 1)[1]
+        elif arg == "--distpath" and i + 1 < len(args):
+            dist_arg = args[i + 1]
+        elif arg.startswith("--distpath="):
+            dist_arg = arg.split("=", 1)[1]
+
+    dist_dir = (
+        os.path.abspath(dist_arg)
+        if dist_arg and os.path.isabs(dist_arg)
+        else (os.path.join(ROOT, dist_arg) if dist_arg else DIST_DIR)
+    )
 
     os_name = get_os()
     mode = "one-file" if onefile else "one-folder"
@@ -270,10 +371,10 @@ def main():
         sys.exit(1)
 
     if do_clean:
-        clean()
+        clean(dist_dir)
 
     token_path = prepare_token(token_arg)
-    cmd = build_command(onefile, token_path)
+    cmd = build_command(onefile, token_path, dist_dir)
     print(f"\n🔨  Lệnh build:\n   {' '.join(cmd)}\n")
 
     rc = subprocess.call(cmd, cwd=ROOT)
@@ -282,13 +383,16 @@ def main():
         sys.exit(rc)
 
     print("\n✔  Build thành công!")
-    if not onefile:
-        copy_extras()
+    mac_bundle = os.path.join(dist_dir, f"{APP_NAME}.app")
+    if not onefile or (os_name == "macos" and os.path.isdir(mac_bundle)):
+        copy_extras(dist_dir)
 
-    output_dir = os.path.join(DIST_DIR, APP_NAME)
-    if onefile:
+    output_dir = os.path.join(dist_dir, APP_NAME)
+    if os_name == "macos" and os.path.isdir(mac_bundle):
+        print(f"\n📦  App bundle macOS: {mac_bundle}")
+    elif onefile:
         ext = ".exe" if os_name == "windows" else ""
-        print(f"\n📦  File đầu ra: {os.path.join(DIST_DIR, f'{APP_NAME}{ext}')}")
+        print(f"\n📦  File đầu ra: {os.path.join(dist_dir, f'{APP_NAME}{ext}')}")
     else:
         print(f"\n📦  Thư mục đầu ra: {output_dir}")
 

@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 from unittest.mock import patch
 
+import build
 from bridge.api import AppApi, RebootWaiter
 from core.adb_fastboot import ADBFastbootManager
 from core.device_monitor import DeviceMonitor
@@ -523,7 +524,10 @@ class BridgeSmokeTests(unittest.TestCase):
                 api.manager.adb_path = adb_exe
                 api.manager.fastboot_path = fb_exe
 
-                with patch("bridge.api.subprocess.Popen") as popen_mock:
+                with (
+                    patch("bridge.api.subprocess.Popen") as popen_mock,
+                    patch("bridge.api.shutil.which", return_value="/usr/bin/xterm"),
+                ):
                     res = api.open_cmd()
                     self.assertEqual(res, {"ok": True, "cwd": pt_dir})
                     self.assertEqual(popen_mock.call_count, 1)
@@ -1002,6 +1006,33 @@ class GDriveSearchTests(unittest.TestCase):
         self.assertEqual(formatted[0]["os_version"], "OS3")
         self.assertEqual(formatted[0]["path"], "AMETHYST/OS3")
         self.assertEqual(formatted[0]["size_text"], "1.0 KB")
+
+
+class BuildScriptTests(unittest.TestCase):
+    def test_build_command_platform_hidden_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_web_dist = os.path.join(tmp, "web_dist")
+            fake_hooks = os.path.join(tmp, "hooks")
+            os.makedirs(fake_web_dist, exist_ok=True)
+            os.makedirs(fake_hooks, exist_ok=True)
+            with patch.object(build, "WEB_DIST", fake_web_dist), patch.object(build, "HOOKS_DIR", fake_hooks):
+                with patch.object(build, "get_os", return_value="windows"):
+                    win_cmd = build.build_command()
+                self.assertIn("webview.platforms.edgechromium", win_cmd)
+                self.assertNotIn("gi", win_cmd)
+                self.assertNotIn("objc", win_cmd)
+
+                with patch.object(build, "get_os", return_value="linux"):
+                    lin_cmd = build.build_command()
+                self.assertIn("webview.platforms.gtk", lin_cmd)
+                self.assertIn("gi.repository.WebKit2", lin_cmd)
+                self.assertIn("--additional-hooks-dir", lin_cmd)
+
+                with patch.object(build, "get_os", return_value="macos"):
+                    mac_cmd = build.build_command()
+                self.assertIn("webview.platforms.cocoa", mac_cmd)
+                self.assertIn("WebKit", mac_cmd)
+                self.assertIn("--osx-bundle-identifier", mac_cmd)
 
 
 if __name__ == "__main__":
