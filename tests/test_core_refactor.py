@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -20,6 +21,7 @@ from bridge.api import AppApi, RebootWaiter
 from scripts.upload_telegram import normalize_chat_id, redact_token, upload_artifacts
 from core.adb_fastboot import ADBFastbootManager
 from core.device_monitor import DeviceMonitor
+from core.flash_worker import FlashWorker
 from core.log_store import (
     RunLogSession,
     clear_run_logs,
@@ -1257,6 +1259,76 @@ class TelegramUploadTests(unittest.TestCase):
             self.assertIn("Part 3/3", str(part_calls[2][1]["caption"]))
             reassembled = b"".join(c[3] or b"" for c in part_calls)
             self.assertEqual(reassembled, large_bytes)
+
+
+class FlashWorkerNoiseFilterTests(unittest.TestCase):
+    def test_is_harmless_fastboot_noise(self) -> None:
+        harmless = [
+            "Invalid sparse file format at header magic",
+            "Fetching super (offset=0, size=100000)             FAILED (fetch:super:0x00000000:0x00100000 request failed: remote: 'unknown command')",
+            "Failed to fetch first 1048576 bytes of super partition",
+            "Failed to fetch first 1048576 bytes of super partition.",
+        ]
+        for line in harmless:
+            with self.subTest(harmless=line):
+                self.assertTrue(FlashWorker._is_harmless_fastboot_noise(line))
+
+        real_lines = [
+            "Sending 'abl_a' (328 KB)                           OKAY [  0.009s]",
+            "Writing 'abl_a'                                    OKAY [  0.049s]",
+            "FAILED (remote: 'unknown command')",
+            "FAILED (remote: 'Flashing is not allowed in Lock State')",
+            "FAILED (fetch:super:0x00000000:0x00100000 request failed: USB error)",
+            "fastboot: error: Command failed",
+        ]
+        for line in real_lines:
+            with self.subTest(real=line):
+                self.assertFalse(FlashWorker._is_harmless_fastboot_noise(line))
+
+    def test_stream_output_filters_harmless_noise_and_keeps_sparse_and_real_errors(self) -> None:
+        worker = FlashWorker(
+            _DummyManager(),  # type: ignore[arg-type]
+            [{"name": "Flash super", "type": "FASTBOOT", "args": ["flash", "super", "super.img"]}],
+        )
+        logs: list[str] = []
+        sparse_events: list[tuple[int, str, int, int]] = []
+        worker.log_signal.connect(logs.append)
+        worker.sparse_signal.connect(lambda idx, part, cur, tot: sparse_events.append((idx, part, cur, tot)))
+
+        stderr_text = "\n".join([
+            "Invalid sparse file format at header magic",
+            "Fetching super (offset=0, size=100000)             FAILED (fetch:super:0x00000000:0x00100000 request failed: remote: 'unknown command')",
+            "Failed to fetch first 1048576 bytes of super partition",
+            "Sending sparse 'super' 1/16 (734944 KB)            OKAY [ 18.253s]",
+            "Sending 'abl_a' (328 KB)                           OKAY [  0.009s]",
+            "Writing 'abl_a'                                    OKAY [  0.049s]",
+            "FAILED (remote: 'Flashing is not allowed in Lock State')",
+        ]) + "\n"
+
+        class _FakeProc:
+            def __init__(self) -> None:
+                self.stdout = io.StringIO("")
+                self.stderr = io.StringIO(stderr_text)
+                self.returncode = 0
+
+            def poll(self) -> int:
+                return 0
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+        rc = worker._stream_output(_FakeProc())
+        self.assertEqual(rc, 0)
+
+        combined = "\n".join(logs)
+        self.assertNotIn("Invalid sparse file", combined)
+        self.assertNotIn("fetch:super:", combined)
+        self.assertNotIn("Failed to fetch first", combined)
+        self.assertIn("Sending sparse 'super' 1/16", combined)
+        self.assertIn("Sending 'abl_a'", combined)
+        self.assertIn("Writing 'abl_a'", combined)
+        self.assertIn("FAILED (remote: 'Flashing is not allowed in Lock State')", combined)
+        self.assertEqual(sparse_events, [(0, "super", 1, 16)])
 
 
 if __name__ == "__main__":

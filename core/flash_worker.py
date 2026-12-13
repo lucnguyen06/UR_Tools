@@ -135,6 +135,27 @@ class FlashWorker(WorkerThread):
         done = self._step_index + current / total
         self.progress_signal.emit(int(min(done, steps_total) * 100 / steps_total))
 
+    @staticmethod
+    def _is_harmless_fastboot_noise(line: str) -> bool:
+        """Nhận diện các dòng cảnh báo vô hại từ fastboot để không làm nhiễu log.
+
+        - 'Invalid sparse file format at header magic': fastboot cảnh báo khi đọc
+          raw image trước khi gửi.
+        - 'Fetching super ... FAILED (fetch:super:... remote: unknown command)'
+          và 'Failed to fetch first ... bytes of super partition': fastboot 36/37+
+          tự gửi trước lệnh fetch:super để đọc metadata nhưng nhiều bootloader
+          (ví dụ Xiaomi ở fastboot thường) không hỗ trợ và trả về unknown
+          command rồi vẫn flash bình thường.
+        """
+        low = line.lower()
+        if "invalid sparse file" in low:
+            return True
+        if "fetch:super:" in low and "unknown command" in low:
+            return True
+        if "failed to fetch first" in low and "bytes of super partition" in low:
+            return True
+        return False
+
     def _stream_output(self, proc):
         """Đọc stdout và stderr real-time từ process.
         Fastboot ghi output chính ra stderr, nên cần đọc cả hai.
@@ -151,7 +172,7 @@ class FlashWorker(WorkerThread):
                         break
                     if line:
                         stripped = line.rstrip()
-                        if stripped and "invalid sparse file" not in stripped.lower():
+                        if stripped and not self._is_harmless_fastboot_noise(stripped):
                             target_list.append(stripped)
                             self._buffered_log("   " + stripped)
                             self._report_sparse_progress(stripped)
