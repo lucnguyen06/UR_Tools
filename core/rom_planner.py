@@ -35,6 +35,16 @@ PRELOADER_PARTITIONS = {
     "preloader2",
 }
 
+# Phân vùng modem / baseband: bật "Skip Modem" thì bỏ qua hoàn toàn
+MODEM_PARTITIONS = {
+    "modem",
+    "modem_a",
+    "modem_b",
+    "modemfirmware",
+    "modemfirmware_a",
+    "modemfirmware_b",
+}
+
 IMAGE_EXTENSIONS = (".img", ".bin", ".mbn", ".elf")
 
 # Codename ngắn dưới ngưỡng này thì không so kiểu tiền tố, tránh khớp nhầm
@@ -48,6 +58,7 @@ class FlashOptions:
     skip_firmware: bool = False
     skip_lk: bool = False
     skip_preloader: bool = False
+    skip_modem: bool = False
     auto_reboot: bool = True
     fix_fake_lock: bool = False
     fix_fastbootd: bool = False
@@ -62,6 +73,7 @@ class FlashOptions:
             skip_firmware=bool(raw.get("skip_firmware", False)),
             skip_lk=bool(raw.get("skip_lk", False)),
             skip_preloader=bool(raw.get("skip_preloader", False)),
+            skip_modem=bool(raw.get("skip_modem", False)),
             auto_reboot=bool(raw.get("auto_reboot", True)),
             fix_fake_lock=bool(raw.get("fix_fake_lock", False)),
             fix_fastbootd=bool(raw.get("fix_fastbootd", False)),
@@ -140,6 +152,7 @@ def scan_rom_images(rom_dirs_dict: dict[str, str] | str) -> list[dict[str, Any]]
                             "size_bytes": size_bytes,
                             "is_lk": part_lower in LK_PARTITIONS,
                             "is_preloader": part_lower in PRELOADER_PARTITIONS,
+                            "is_modem": part_lower in MODEM_PARTITIONS,
                             "is_optional": part_lower in OPTIONAL_PARTITIONS,
                         }
         except OSError:
@@ -274,6 +287,8 @@ def parse_rom_config(file_path: str) -> RomPackage:
 def is_skipped_by_options(partition: str, options: FlashOptions) -> bool:
     part_lower = (partition or "").lower()
     if part_lower in PRELOADER_PARTITIONS and options.skip_preloader:
+        return True
+    if part_lower in MODEM_PARTITIONS and options.skip_modem:
         return True
     if part_lower in LK_PARTITIONS and options.skip_lk:
         return True
@@ -433,7 +448,7 @@ def build_flash_plan(
     skipped_logs: list[str] = []
     approved_lk_lower = {k.lower() for k in approved_lk} if approved_lk is not None else None
 
-    # Log trước các phân vùng bị Skip Preloader / Skip LK
+    # Log trước các phân vùng bị Skip Preloader / Skip Modem / Skip LK
     seen_skipped: set[str] = set()
     for img in pkg.images:
         part = img.get("partition", "")
@@ -444,6 +459,8 @@ def build_flash_plan(
             seen_skipped.add(pl)
             if pl in PRELOADER_PARTITIONS:
                 skipped_logs.append(tr("Skipped Preloader partition: {0}").format(part))
+            elif pl in MODEM_PARTITIONS:
+                skipped_logs.append(tr("Skipped Modem partition: {0}").format(part))
             else:
                 skipped_logs.append(tr("Skipped LK partition: {0}").format(part))
 

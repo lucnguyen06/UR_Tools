@@ -63,7 +63,7 @@ from core.tokenstore import (
     load_oauth_client,
     login_and_save,
 )
-from core.translator import get_language, set_language
+from core.translator import get_language, set_language, tr
 
 
 class DummyWorker(WorkerThread):
@@ -258,6 +258,63 @@ class RomPlannerTests(unittest.TestCase):
             selected, skipped = filter_flash_images(pkg.images, FlashOptions(skip_firmware=True))
             self.assertEqual(len(selected), 0)
             self.assertEqual(len(skipped), 1)
+
+    def test_skip_modem_partitions_xiaomi_and_oplus(self) -> None:
+        self.assertFalse(FlashOptions.from_dict({}).skip_modem)
+        self.assertTrue(FlashOptions.from_dict({"skip_modem": True}).skip_modem)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fw = os.path.join(tmp, "firmware-update")
+            os.makedirs(fw, exist_ok=True)
+            for name in ("boot.img", "modem.img", "modemfirmware.img", "super.img"):
+                with open(os.path.join(fw, name), "wb") as fh:
+                    fh.write(b"\x00" * 64)
+
+            pkg = load_rom_folder(tmp)
+            by_part = {img["partition"].lower(): img for img in pkg.images}
+            self.assertTrue(by_part["modem"]["is_modem"])
+            self.assertTrue(by_part["modemfirmware"]["is_modem"])
+            self.assertFalse(by_part["boot"]["is_modem"])
+            self.assertFalse(by_part["super"]["is_modem"])
+
+            # Xiaomi: skip_modem=False includes modem and modemfirmware
+            pkg.brand = "xiaomi"
+            steps_default, skipped_default = build_flash_plan(pkg, FlashOptions(skip_modem=False))
+            args_default = [s["args"] for s in steps_default]
+            self.assertEqual(skipped_default, [])
+            self.assertIn(["flash", "modem_a", os.path.join(fw, "modem.img")], args_default)
+            self.assertIn(["flash", "modem_b", os.path.join(fw, "modem.img")], args_default)
+            self.assertIn(["flash", "modemfirmware_a", os.path.join(fw, "modemfirmware.img")], args_default)
+            self.assertIn(["flash", "modemfirmware_b", os.path.join(fw, "modemfirmware.img")], args_default)
+
+            # Xiaomi: skip_modem=True skips modem & modemfirmware with Modem log (not LK)
+            opts_skip = FlashOptions(skip_modem=True)
+            selected, skipped = filter_flash_images(pkg.images, opts_skip)
+            self.assertEqual([i["partition"] for i in selected], ["boot", "super"])
+            self.assertEqual(sorted(i["partition"] for i in skipped), ["modem", "modemfirmware"])
+
+            steps_skip, skipped_logs = build_flash_plan(pkg, opts_skip)
+            args_skip = [s["args"] for s in steps_skip]
+            self.assertFalse(
+                any(len(a) >= 2 and ("modem" in a[1].lower()) for a in args_skip if a[0] == "flash")
+            )
+            self.assertIn(tr("Skipped Modem partition: {0}").format("modem"), skipped_logs)
+            self.assertIn(tr("Skipped Modem partition: {0}").format("modemfirmware"), skipped_logs)
+            self.assertNotIn(tr("Skipped LK partition: {0}").format("modem"), skipped_logs)
+            self.assertNotIn(tr("Skipped LK partition: {0}").format("modemfirmware"), skipped_logs)
+
+            # OPLUS: skip_modem=True skips both fw_sys_images modemfirmware and explicit modem_a/b
+            pkg.brand = "oplus"
+            oplus_steps, _ = build_flash_plan(pkg, opts_skip)
+            oplus_args = [s["args"] for s in oplus_steps]
+            self.assertFalse(
+                any(
+                    any("modem" in str(tok).lower() for tok in a)
+                    for a in oplus_args
+                    if "--slot=all" in a or (len(a) >= 1 and a[0] == "flash")
+                )
+            )
+            self.assertIn(["--slot=all", "flash", "boot", os.path.join(fw, "boot.img")], oplus_args)
 
 
 class TerminalRunnerTests(unittest.TestCase):

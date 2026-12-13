@@ -39,6 +39,7 @@ const DEFAULT_OPTIONS: FlashOptions = {
   skip_firmware: false,
   skip_lk: false,
   skip_preloader: false,
+  skip_modem: false,
   auto_reboot: true,
   fix_fake_lock: false,
   fix_fastbootd: false,

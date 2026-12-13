@@ -87,6 +87,15 @@ const PRELOADER_PARTS = new Set([
 
 const LK_PARTS = new Set(["lk", "lk2", "lk_a", "lk_b"]);
 
+const MODEM_PARTS = new Set([
+  "modem",
+  "modem_a",
+  "modem_b",
+  "modemfirmware",
+  "modemfirmware_a",
+  "modemfirmware_b",
+]);
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   devices,
   activeSerial,
@@ -135,7 +144,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         options.skip_firmware && img.folder_type.toLowerCase() === "firmware";
       const skipPre = options.skip_preloader && PRELOADER_PARTS.has(partLower);
       const skipLk = options.skip_lk && LK_PARTS.has(partLower);
-      if (!skipFw && !skipPre && !skipLk) {
+      const skipModem = options.skip_modem && MODEM_PARTS.has(partLower);
+      if (!skipFw && !skipPre && !skipLk && !skipModem) {
         selectedCount += 1;
       }
     }
@@ -465,6 +475,34 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   })
                 }
                 className={`switch-track ${options.skip_preloader ? "checked" : ""}`}
+              >
+                <span className="switch-thumb" />
+              </button>
+            </div>
+
+            <div className="opt-row">
+              <div className="opt-row-info">
+                <div className="opt-row-title">
+                  {tr("Skip Modem")} (<code className="code-pill">modem</code> /{" "}
+                  <code className="code-pill">modemfirmware</code>)
+                </div>
+                <div className="opt-row-sub">
+                  {tr("Skip flashing modem partitions (modem / modemfirmware).")}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={options.skip_modem}
+                aria-label={tr("Skip Modem")}
+                disabled={isBusy}
+                onClick={() =>
+                  onChangeOptions({
+                    ...options,
+                    skip_modem: !options.skip_modem,
+                  })
+                }
+                className={`switch-track ${options.skip_modem ? "checked" : ""}`}
               >
                 <span className="switch-thumb" />
               </button>

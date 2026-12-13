@@ -800,6 +800,11 @@ TRANSLATIONS = {
         "vi": "Bỏ qua flash phân vùng preloader (preloader / preloader_raw)."
     },
     "Skipped Preloader partition: {0}": {"vi": "⏭ Bỏ qua phân vùng preloader: {0}"},
+    "Skip Modem": {"vi": "Bỏ qua Modem"},
+    "Skip flashing modem partitions (modem / modemfirmware).": {
+        "vi": "Bỏ qua flash phân vùng modem (modem / modemfirmware)."
+    },
+    "Skipped Modem partition: {0}": {"vi": "⏭ Bỏ qua phân vùng modem: {0}"},
     "Auto Reboot": {"vi": "Tự động khởi động lại"},
     "Reboot to system automatically after flashing.": {
         "vi": "Tự động khởi động vào hệ thống sau khi flash."

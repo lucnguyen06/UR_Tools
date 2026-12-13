@@ -52,6 +52,7 @@ export interface RomImage {
   size_bytes: number;
   is_lk: boolean;
   is_preloader: boolean;
+  is_modem: boolean;
   is_optional: boolean;
 }
 
@@ -75,6 +76,7 @@ export interface FlashOptions {
   skip_firmware: boolean;
   skip_lk: boolean;
   skip_preloader: boolean;
+  skip_modem: boolean;
   auto_reboot: boolean;
   fix_fake_lock: boolean;
   fix_fastbootd: boolean;
