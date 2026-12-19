@@ -948,19 +948,31 @@ export function App() {
   const [ready, setReady] = useState(false);
   const [initialData, setInitialData] =
     useState<Awaited<ReturnType<typeof bridge.getInitialState>> | null>(null);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeMode>("Dark");
   const [language, setLanguage] = useState<LanguageCode>("vi");
 
   useEffect(() => {
     let active = true;
-    waitForBridge().then(async (hasPy) => {
-      const state = await bridge.getInitialState();
-      if (!active) return;
-      setInitialData(state);
-      setTheme(state.theme || "Dark");
-      setLanguage(state.language || "vi");
-      setReady(hasPy || true);
-    });
+    (async () => {
+      try {
+        const hasPy = await waitForBridge();
+        const state = await bridge.getInitialState();
+        if (!active) return;
+        if (!state || typeof state !== "object") {
+          throw new Error("Invalid initial state received from backend.");
+        }
+        setInitialData(state);
+        setTheme(state.theme || "Dark");
+        setLanguage(state.language || "vi");
+        setReady(hasPy || true);
+      } catch (err) {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error("Failed to initialize UR Tools UI:", err);
+        setStartupError(msg || "Unknown initialization error");
+      }
+    })();
     return () => {
       active = false;
     };
@@ -982,8 +994,66 @@ export function App() {
     }
   }, [theme, ready]);
 
+  if (startupError) {
+    return (
+      <div
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          width: "100%",
+          height: "100%",
+          padding: 24,
+          background: "var(--bg-ground, #0b0d12)",
+          color: "var(--text-primary, #f5f7fa)",
+          textAlign: "center",
+          gap: 12,
+        }}
+      >
+        <AlertCircle size={32} color="var(--danger, #f05252)" />
+        <div style={{ fontSize: 16, fontWeight: 700 }}>
+          UR Tools — Không thể khởi động giao diện
+        </div>
+        <div
+          style={{
+            maxWidth: 520,
+            fontSize: 13,
+            color: "var(--text-secondary, #9ca6b8)",
+            wordBreak: "break-word",
+          }}
+        >
+          {startupError}
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => window.location.reload()}
+        >
+          Tải lại
+        </button>
+      </div>
+    );
+  }
+
   if (!initialData) {
-    return <div className="app-shell" />;
+    return (
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: "100%",
+          height: "100%",
+          background: "var(--bg-ground, #000000)",
+          color: "var(--text-secondary, #9ca6b8)",
+          fontSize: 13,
+          gap: 8,
+        }}
+      >
+        <span>Đang khởi động UR Tools...</span>
+      </div>
+    );
   }
 
   const translations = initialData.translations || {};

@@ -482,9 +482,14 @@ class AppApi:
                 hwnd = ctypes.windll.user32.FindWindowW(None, "UR Tools")
                 if hwnd:
                     val = ctypes.c_int(1 if is_dark else 0)
-                    ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    # Attribute 20 works on Windows 10 20H1+/11; 19 is for Windows 10 1809–1909.
+                    res = ctypes.windll.dwmapi.DwmSetWindowAttribute(
                         hwnd, 20, ctypes.byref(val), ctypes.sizeof(val)
                     )
+                    if res != 0:
+                        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                            hwnd, 19, ctypes.byref(val), ctypes.sizeof(val)
+                        )
             except Exception:
                 pass
         return {"ok": True}

@@ -113,7 +113,11 @@ jobs:
           if (Test-Path "dist/URTools") {
             Compress-Archive -Path "dist/URTools" -DestinationPath "release-assets/URTools-windows-x64.zip" -Force
           } elseif (Test-Path "dist/URTools.exe") {
-            Compress-Archive -Path "dist/URTools.exe" -DestinationPath "release-assets/URTools-windows-x64.zip" -Force
+            $items = @("dist/URTools.exe")
+            if (Test-Path "dist/URTools.exe.config") {
+              $items += "dist/URTools.exe.config"
+            }
+            Compress-Archive -Path $items -DestinationPath "release-assets/URTools-windows-x64.zip" -Force
           } else {
             Write-Error "Build output not found in dist/"
             exit 1
@@ -140,6 +144,7 @@ jobs:
         run: |
           mkdir -p release-assets
           if [ -d "dist/URTools.app" ]; then
+            codesign --verify --verbose=2 dist/URTools.app
             ditto -c -k --sequesterRsrc --keepParent dist/URTools.app release-assets/URTools-macos-arm64.zip
           elif [ -d "dist/URTools" ]; then
             ditto -c -k --sequesterRsrc --keepParent dist/URTools release-assets/URTools-macos-arm64.zip

@@ -1156,6 +1156,126 @@ class BuildScriptTests(unittest.TestCase):
             self.assertEqual(app_entry._resolve_window_icon(tmp, platform="linux"), png_path)
             self.assertEqual(app_entry._resolve_window_icon(tmp, platform="darwin"), png_path)
 
+    def test_windows_packaging_collects_pythonnet_and_writes_exe_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_web_dist = os.path.join(tmp, "web_dist")
+            out_dir = os.path.join(tmp, "dist_win")
+            os.makedirs(fake_web_dist, exist_ok=True)
+            with (
+                patch.object(build, "WEB_DIST", fake_web_dist),
+                patch.object(build, "get_os", return_value="windows"),
+            ):
+                win_cmd = build.build_command()
+                cfg_path = build.write_windows_exe_config(out_dir)
+
+            pairs = list(zip(win_cmd, win_cmd[1:]))
+            self.assertIn(("--collect-all", "pythonnet"), pairs)
+            self.assertIn(("--collect-all", "clr_loader"), pairs)
+            self.assertEqual(cfg_path, os.path.join(out_dir, f"{build.APP_NAME}.exe.config"))
+            with open(cfg_path, "r", encoding="utf-8") as fh:
+                xml = fh.read()
+            self.assertIn('<loadFromRemoteSources enabled="true" />', xml)
+
+    def test_sign_macos_bundle_signs_macho_and_app_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app_bundle = os.path.join(tmp, "URTools.app")
+            pt_dir = os.path.join(app_bundle, "Contents", "MacOS", "platform-tools")
+            os.makedirs(pt_dir, exist_ok=True)
+            adb_path = os.path.join(pt_dir, "adb")
+            notice_path = os.path.join(pt_dir, "NOTICE.txt")
+            with open(adb_path, "wb") as fh:
+                fh.write(b"\xcf\xfa\xed\xfe" + b"\x00" * 16)
+            with open(notice_path, "w", encoding="utf-8") as fh:
+                fh.write("license text")
+
+            with (
+                patch.object(build, "get_os", return_value="macos"),
+                patch.object(build.shutil, "which", return_value="/usr/bin/codesign"),
+                patch.object(build.subprocess, "call", return_value=0) as call_mock,
+            ):
+                self.assertTrue(build.sign_macos_bundle(app_bundle))
+
+            calls = [c.args[0] for c in call_mock.call_args_list]
+            self.assertEqual(
+                calls,
+                [
+                    ["/usr/bin/codesign", "--force", "--sign", "-", adb_path],
+                    ["/usr/bin/codesign", "--force", "--deep", "--sign", "-", app_bundle],
+                ],
+            )
+
+    def test_app_webview2_detection_and_startup_guards(self) -> None:
+        if sys.platform == "win32":
+            with patch("ctypes.windll.user32.ShowWindow"):
+                import app as app_entry
+        else:
+            import app as app_entry
+
+        class _FakeKey:
+            def __init__(self, value: str) -> None:
+                self._value = value
+
+            def __enter__(self) -> "_FakeKey":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+        class _FakeWinreg:
+            HKEY_LOCAL_MACHINE = 1
+            HKEY_CURRENT_USER = 2
+            KEY_READ = 1
+
+            def __init__(self, entries: dict[tuple[int, str], str]) -> None:
+                self._entries = entries
+
+            def OpenKey(self, hive: int, subkey: str, _reserved: int, _access: int) -> _FakeKey:
+                if (hive, subkey) not in self._entries:
+                    raise FileNotFoundError(subkey)
+                return _FakeKey(self._entries[(hive, subkey)])
+
+            def QueryValueEx(self, key: _FakeKey, _name: str) -> tuple[str, int]:
+                return (key._value, 1)
+
+        guid = app_entry.WEBVIEW2_RUNTIME_GUID
+        user_key = rf"Software\Microsoft\EdgeUpdate\Clients\{guid}"
+        wow_key = rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{guid}"
+
+        self.assertIsNone(app_entry._get_webview2_version(_FakeWinreg({})))
+        self.assertIsNone(app_entry._get_webview2_version(_FakeWinreg({(2, user_key): "0.0.0.0"})))
+        self.assertEqual(
+            app_entry._get_webview2_version(_FakeWinreg({(1, wow_key): "0.0.0.0", (2, user_key): "131.0.2903.86"})),
+            "131.0.2903.86",
+        )
+
+        msg_pn = app_entry._format_startup_error(
+            RuntimeError("Failed to resolve Python.Runtime.Loader.Initialize from Python.Runtime.dll"),
+            "C:\\logs\\startup.log",
+        )
+        self.assertIn("Unblock-File", msg_pn)
+        self.assertIn("C:\\logs\\startup.log", msg_pn)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(app_entry._is_writable_dir(tmp))
+            self.assertEqual(os.listdir(tmp), [])
+
+            with (
+                patch.object(app_entry, "_setup_startup_log", return_value=os.path.join(tmp, "startup.log")),
+                patch.object(app_entry, "init_translator"),
+                patch.object(app_entry, "_base_dir", return_value=tmp),
+                patch.object(app_entry, "_resolve_web_entry", return_value=os.path.join(tmp, "index.html")),
+                patch.object(app_entry, "_webview_storage_dir", return_value=tmp),
+                patch.object(app_entry.sys, "platform", "win32"),
+                patch.object(app_entry, "_get_webview2_version", return_value=None),
+                patch.object(app_entry, "_show_native_error") as err_mock,
+                patch.object(app_entry.webview, "start") as start_mock,
+            ):
+                app_entry.main()
+
+            self.assertEqual(start_mock.call_count, 0)
+            self.assertEqual(err_mock.call_count, 1)
+            self.assertEqual(err_mock.call_args.kwargs.get("open_url"), app_entry.WEBVIEW2_DOWNLOAD_URL)
+
     def test_build_command_excludes_allow_runtime_imports(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake_web_dist = os.path.join(tmp, "web_dist")

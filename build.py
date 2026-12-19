@@ -41,6 +41,23 @@ HOOKS_DIR = os.path.join(ROOT, "hooks")
 TOKEN_NAME = "token.enc"
 TOKEN_PLAIN = "token.pickle"
 
+EXE_CONFIG_XML = """<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true" />
+  </runtime>
+</configuration>
+"""
+
+MACHO_MAGICS = (
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+)
+
 
 def get_os():
     s = sys.platform
@@ -172,6 +189,12 @@ def build_command(onefile=False, token_path="", dist_dir=DIST_DIR):
         "cryptography.fernet",
     ]
     if os_name == "windows":
+        cmd += [
+            "--collect-all",
+            "pythonnet",
+            "--collect-all",
+            "clr_loader",
+        ]
         hidden += [
             "webview.platforms.winforms",
             "webview.platforms.edgechromium",
@@ -273,8 +296,62 @@ def _ensure_unix_pt_executable(pt_dir):
                 pass
 
 
+def write_windows_exe_config(output_dir):
+    """Ghi URTools.exe.config để .NET Framework nạp được DLL tải từ Internet (Zone.Identifier)."""
+    os.makedirs(output_dir, exist_ok=True)
+    cfg_path = os.path.join(output_dir, f"{APP_NAME}.exe.config")
+    with open(cfg_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(EXE_CONFIG_XML)
+    print(f"[config] Wrote {os.path.basename(cfg_path)} -> {output_dir}")
+    return cfg_path
+
+
+def _is_macho_file(path):
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+        return head in MACHO_MAGICS
+    except OSError:
+        return False
+
+
+def sign_macos_bundle(app_bundle):
+    """Ký ad-hoc lại các binary phụ (platform-tools/scrcpy) và toàn bộ .app bundle trên macOS."""
+    if get_os() != "macos" or not os.path.isdir(app_bundle):
+        return False
+    codesign = shutil.which("codesign")
+    if not codesign:
+        print("[warn] codesign not found — skipping macOS ad-hoc signing.")
+        return False
+
+    mac_bin_dir = os.path.join(app_bundle, "Contents", "MacOS")
+    for sub in ("platform-tools", "scrcpy"):
+        sub_dir = os.path.join(mac_bin_dir, sub)
+        if not os.path.isdir(sub_dir):
+            continue
+        for root, _dirs, files in os.walk(sub_dir):
+            for name in sorted(files):
+                fpath = os.path.join(root, name)
+                if os.path.islink(fpath) or not _is_macho_file(fpath):
+                    continue
+                rc = subprocess.call([codesign, "--force", "--sign", "-", fpath])
+                if rc != 0:
+                    print(f"[error] codesign failed for {fpath} (code {rc})")
+                    return False
+
+    rc = subprocess.call([codesign, "--force", "--deep", "--sign", "-", app_bundle])
+    if rc != 0:
+        print(f"[error] codesign failed for {app_bundle} (code {rc})")
+        return False
+    print(f"[sign] Ad-hoc signed macOS bundle: {app_bundle}")
+    return True
+
+
 def _copy_extras_to(output_dir):
     """Copy config, platform-tools và tiện ích phụ vào một thư mục đích."""
+    if get_os() == "windows":
+        write_windows_exe_config(output_dir)
+
     config_src = os.path.join(ROOT, "config.json")
     if os.path.isfile(config_src):
         try:
@@ -458,6 +535,12 @@ def main():
     mac_bundle = os.path.join(dist_dir, f"{APP_NAME}.app")
     if not onefile or (os_name == "macos" and os.path.isdir(mac_bundle)):
         copy_extras(dist_dir)
+    elif os_name == "windows" and onefile:
+        write_windows_exe_config(dist_dir)
+
+    if os_name == "macos" and os.path.isdir(mac_bundle):
+        if not sign_macos_bundle(mac_bundle):
+            sys.exit(1)
 
     output_dir = os.path.join(dist_dir, APP_NAME)
     if os_name == "macos" and os.path.isdir(mac_bundle):
